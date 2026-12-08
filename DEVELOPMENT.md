@@ -17,6 +17,11 @@ The browser interface can also be opened from `app/index.html`.
 project's dependencies directly; no research checkout or filesystem links are
 required.
 
+The Windows packager and release verifier use the pinned `@electron/asar`.
+The transitive `temp@0.9.4` package uses a small build-only adapter for recursive
+cleanup of literal paths. Review the adapter when updating `temp` or removing
+the packager's Squirrel dependency.
+
 ## Renderer structure
 
 `app/js/app.js` initializes the renderer controllers and connects the workspace,

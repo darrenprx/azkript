@@ -70,7 +70,7 @@ function main() {
   const work = fs.mkdtempSync(path.join(process.env.TEMP || ".", "azkript-release-"));
   const stale = [];
   try {
-    require(path.join(root, "node_modules", "@electron", "asar")).extractAll(ASAR, work);
+    require("@electron/asar").extractAll(ASAR, work);
     for (const rel of PACKAGED) {
       const packed = path.join(work, rel);
       const source = path.join(root, rel);

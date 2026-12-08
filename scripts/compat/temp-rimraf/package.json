@@ -1,0 +1,8 @@
+{
+  "name": "rimraf",
+  "version": "2.6.3-azkript.1",
+  "description": "Azkript's build-only literal path cleanup adapter for temp 0.9.4",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "main": "index.cjs"
+}
