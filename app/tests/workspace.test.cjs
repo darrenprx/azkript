@@ -8,6 +8,13 @@ test('unified search filters notes, tags, beats, scenes and cast with literal AN
   assert.equal(T.search(d,'bicycle','note').rows.length,1);assert.equal(T.search(d,'[').total,0);
   assert.equal(T.search(d,'').total,0);
 });
+test('unified character search jumps to the first cue even when it has a dialogue extension',()=>{
+  const d=M.blankDocument();
+  const first=M.makeParagraph('Character','MARA (V.O.)');
+  d.paragraphs=[first,M.makeParagraph('Dialogue','Hello.'),M.makeParagraph('Character','MARA')];
+  const [row]=T.search(d,'mara','character').rows;
+  assert.equal(row.paragraphId,first.id);
+});
 test('bulk scene operations are immutable, retain text/metadata and assign fresh clone identities',()=>{
   const d=M.sampleDocument(),s=M.getScenes(d),snapshot=JSON.stringify(d);
   const result=T.sceneOperation(d,'duplicate',[s[0].id,s[1].id]);

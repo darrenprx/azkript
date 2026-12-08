@@ -25,21 +25,33 @@
     const rows = []; let total = 0;
     const add = row => {
       if (filter !== 'all' && row.kind !== filter) return;
-      if (!terms.every(term => `${row.title} ${row.detail}`.toLocaleLowerCase().includes(term))) return;
+      const searchable = `${row.title} ${row.detail}`.toLocaleLowerCase();
+      if (!terms.every(term => searchable.includes(term))) return;
       total++; if (rows.length < limit) rows.push(row);
     };
-    for (const scene of M.getScenes(doc)) {
+    for (const scene of (['all', 'scene', 'note'].includes(filter) ? M.getScenes(doc) : [])) {
       add({ kind: 'scene', id: scene.id, paragraphId: scene.id,
         title: scene.title || scene.heading, detail: `${scene.heading} ${scene.synopsis || ''} ${scene.notes || ''}` });
       if (scene.notes) add({kind:'note',id:scene.id,paragraphId:scene.id,title:scene.title || scene.heading,detail:scene.notes});
     }
+    const firstCues = new Map();
+    const searchNotes = filter === 'all' || filter === 'note';
+    const searchTags = filter === 'all' || filter === 'tag';
+    const searchCharacters = filter === 'all' || filter === 'character';
     for (const p of doc.paragraphs) {
-      if (p.note) add({ kind: 'note', id: p.id, paragraphId: p.id, title: M.paragraphText(p), detail: typeof p.note === 'string' ? p.note : JSON.stringify(p.note) });
-      for (const tag of p.tags || []) add({ kind: 'tag', id: p.id, paragraphId: p.id, title: typeof tag === 'string' ? tag : tag.name || tag.label || JSON.stringify(tag), detail: M.paragraphText(p) });
+      if (searchNotes && p.note) add({ kind: 'note', id: p.id, paragraphId: p.id, title: M.paragraphText(p), detail: typeof p.note === 'string' ? p.note : JSON.stringify(p.note) });
+      if (searchTags && p.tags?.length) {
+        const detail = M.paragraphText(p);
+        for (const tag of p.tags) add({ kind: 'tag', id: p.id, paragraphId: p.id, title: typeof tag === 'string' ? tag : tag.name || tag.label || JSON.stringify(tag), detail });
+      }
+      if (searchCharacters && p.type === 'Character') {
+        const name = M.characterKey(M.paragraphText(p));
+        if (name && !firstCues.has(name)) firstCues.set(name, p.id);
+      }
     }
     for (const note of doc.workspaceNotes || []) add({ kind: 'note', id: note.id, paragraphId: note.paragraphId || note.sceneId, title: note.title || 'Scratchpad', detail: note.text || '' });
     for (const beat of doc.beats || []) add({ kind: 'beat', id: beat.id, paragraphId: beat.sceneId, title: beat.title || 'Beat', detail: `${beat.text || ''} ${beat.body || ''} ${beat.summary || ''}` });
-    for (const cast of M.getCharacters(doc)) add({ kind: 'character', id: cast.name, paragraphId: doc.paragraphs.find(p => p.type === 'Character' && M.paragraphText(p).trim().toUpperCase() === cast.name)?.id,
+    for (const cast of (searchCharacters ? M.getCharacters(doc) : [])) add({ kind: 'character', id: cast.name, paragraphId: firstCues.get(cast.name),
       title: cast.name, detail: JSON.stringify(doc.cast?.[cast.name] || {}) });
     return { rows, total };
   }
@@ -55,8 +67,8 @@
       if (document.sourceFDX?.xml && /<(?:TagData|Cast|Actors|DisplayBoards|BeatBoard|LockedPages|Writer)\b/i.test(document.sourceFDX.xml))
         throw new Error('Duplicate scenes in a copy without native production reference graphs.');
       for (const scene of [...selected].reverse()) {
-        const clones = copy(doc.paragraphs.slice(...range(scene))), mapping = new Map(), groups = new Map();
-        for (const p of clones) { const old = p.id; p.id = M.uid('p'); mapping.set(old, p.id);
+        const clones = copy(doc.paragraphs.slice(...range(scene))), groups = new Map();
+        for (const p of clones) { p.id = M.uid('p');
           if (p.dualGroup) { if (!groups.has(p.dualGroup)) groups.set(p.dualGroup, M.uid('dual')); p.dualGroup = groups.get(p.dualGroup); }
           // Native identity/reference fields cannot be copied to a new paragraph.
           delete p.native; delete p.nativeId; delete p.sourceId;

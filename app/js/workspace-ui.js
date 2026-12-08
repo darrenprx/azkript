@@ -97,28 +97,48 @@ window.FDWorkspaceUI = function (host) {
     if (row.kind === 'note' && draft.doc.workspaceNotes?.some(n => n.id === row.id)) { noteId = row.id; showNotes(); }
   }
   function openSearch() {
-    const documentId = draft.doc.documentId;
-    let rows = [], index = 0, timer;
+    const generation = draft.generation;
+    let rows = [], timer;
     openDialog({ title: 'Search everything', eyebrow: 'Scenes · notes · beats · characters · tags', wide: true,
       body: `<label class="field"><span>Search</span><input class="input" id="unifiedQuery" autocomplete="off"></label>
         <label class="field"><span>Filter</span><select class="input" id="unifiedFilter">${['all','scene','note','beat','character','tag'].map(kind => `<option value="${kind}">${kind === 'all' ? 'Everything' : kind}</option>`).join('')}</select></label>
         <p id="unifiedStatus" role="status">Enter a search term.</p><div id="unifiedResults" class="workspace-results"></div>`, actions: [{ label: 'Close' }] });
+    const query = $('#unifiedQuery'), filter = $('#unifiedFilter');
+    const status = $('#unifiedStatus'), results = $('#unifiedResults');
+    const isCurrent = () => draft.generation === generation && query.isConnected && Boolean(query.closest('dialog[open]'));
+    const openResult = row => closeDialog(() => { if (draft.generation === generation) jump(row); });
     function render() {
-      if (draft.doc.documentId !== documentId || !$('#unifiedQuery')) return;
-      const result = T.search(draft.doc, $('#unifiedQuery').value, $('#unifiedFilter').value); rows = result.rows; index = 0;
-      $('#unifiedStatus').textContent = `${result.total} results${result.total > rows.length ? `; showing ${rows.length}` : ''}`;
-      $('#unifiedResults').innerHTML = rows.map((row,i) => `<button class="history-version" data-result="${i}"><strong>${E(row.kind)} · ${E(row.title)}</strong><span>${E(row.detail.slice(0,180))}</span></button>`).join('');
-      document.querySelectorAll('[data-result]').forEach(button => button.onclick = () => closeDialog(() => jump(rows[button.dataset.result])));
+      clearTimeout(timer);
+      timer = null;
+      if (!isCurrent()) return;
+      const result = T.search(draft.doc, query.value, filter.value);
+      rows = result.rows;
+      status.textContent = `${result.total} results${result.total > rows.length ? `; showing ${rows.length}` : ''}`;
+      results.innerHTML = rows.map((row,i) => `<button class="history-version" data-result="${i}"><strong>${E(row.kind)} · ${E(row.title)}</strong><span>${E(row.detail.slice(0,180))}</span></button>`).join('');
+      results.querySelectorAll('[data-result]').forEach((button, i) => button.onclick = () => openResult(rows[i]));
     }
-    $('#unifiedQuery').oninput = () => { clearTimeout(timer); timer = setTimeout(render, 120); };
-    $('#unifiedFilter').onchange = render;
+    query.oninput = () => {
+      clearTimeout(timer);
+      rows = [];
+      results.replaceChildren();
+      timer = setTimeout(render, 120);
+    };
+    filter.onchange = render;
     els.dialogBody.onkeydown = event => {
-      if (!$('#unifiedQuery') || event.isComposing || editorState.composing) return;
-      if (['ArrowDown','ArrowUp'].includes(event.key) && rows.length) {
-        event.preventDefault(); const buttons = [...document.querySelectorAll('[data-result]')];
-        const active = buttons.indexOf(document.activeElement); index = active < 0 ? (event.key === 'ArrowDown' ? 0 : rows.length - 1) : (active + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      if (!isCurrent() || event.isComposing || editorState.composing || event.keyCode === 229) return;
+      const fromQuery = event.target === query;
+      const isArrow = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+      if (fromQuery && (isArrow || event.key === 'Enter') && timer) render();
+      if (isArrow && rows.length && (fromQuery || results.contains(event.target))) {
+        event.preventDefault();
+        const buttons = [...results.querySelectorAll('[data-result]')];
+        const active = buttons.indexOf(document.activeElement), forward = event.key === 'ArrowDown';
+        const index = active < 0 ? (forward ? 0 : rows.length - 1) : (active + (forward ? 1 : -1) + rows.length) % rows.length;
         buttons[index].focus();
-      } else if (event.key === 'Enter' && event.target.id === 'unifiedQuery' && rows.length) { event.preventDefault(); closeDialog(() => jump(rows[0])); }
+      } else if (event.key === 'Enter' && fromQuery && rows.length) {
+        event.preventDefault();
+        openResult(rows[0]);
+      }
     };
   }
   // A dock in the editor stage keeps notes out of screenplay paragraphs and printing.

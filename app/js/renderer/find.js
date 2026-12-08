@@ -53,27 +53,6 @@ window.AzkriptRenderer.findActions = function ({
       return null;
     }
   }
-  function findInParagraph(paragraph, regex) {
-    const text = paragraphText(paragraph);
-    if (!regex) return [];
-    const matches = [];
-    regex.lastIndex = 0;
-    let match;
-    while ((match = regex.exec(text)) !== null) {
-      if (!match[0]) {
-        regex.lastIndex += text.codePointAt(regex.lastIndex) > 0xffff ? 2 : 1;
-        continue;
-      }
-      matches.push({
-        paragraphId: paragraph.id,
-        start: match.index,
-        end: match.index + match[0].length,
-        text: match[0],
-      });
-      if (matches.length > 300) break;
-    }
-    return matches;
-  }
   function setFindBusy(busy) {
     searchState.busy = busy;
     for (const id of ["findNext", "findPrev", "findReplaceOne", "findReplaceAll"]) {

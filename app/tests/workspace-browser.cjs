@@ -62,6 +62,25 @@ const {setInterfaceScale}=require('./ui-scale.cjs');
     await page.keyboard.press('Enter');await page.waitForFunction(()=>!document.querySelector('#appDialog').open);
     assert.equal(await page.locator('#editor .para').first().evaluate(el=>el===document.activeElement),true);
   });
+  await check('unified search uses the current query and leaves filter arrows to the select',async page=>{
+    await page.keyboard.press('Control+Shift+f');
+    const query=page.locator('#unifiedQuery');
+    await query.fill('observatory');
+    await page.locator('[data-result]').first().waitFor();
+    const filter=page.locator('#unifiedFilter');
+    const arrowAllowed=await filter.evaluate(el=>{
+      el.focus();
+      return el.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+    });
+    assert.equal(arrowAllowed,true);
+    await query.evaluate(el=>{
+      el.value='a term absent from the sample screenplay';
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    });
+    assert.equal(await query.isVisible(),true);
+    assert.equal(await page.locator('#unifiedStatus').textContent(),'0 results');
+  });
   await check('previewed bulk scene duplicate is one undoable edit',async page=>{
     const before=await page.locator('#editor .para').count();await tool(page,'workspaceScenes');await page.locator('#sceneOperation').selectOption('duplicate');await page.locator('[data-scene-choice]').first().check();
     await page.getByRole('button',{name:'Preview',exact:true}).click();assert.equal(await page.locator('#editor .para').count(),before);
