@@ -129,6 +129,24 @@
     });
     return `Title: ${doc.title.replace(/\n/g,' ')}\nAuthor: ${doc.author.replace(/\n/g,' ')}\n\n`+rendered.map((line,i)=>((i&&['Dialogue','Parenthetical'].includes(doc.paragraphs[i].type)&&['Character','Dialogue','Parenthetical'].includes(doc.paragraphs[i-1].type))?'\n':i?'\n\n':'')+line).join('');
   }
+  function stripFountainBoneyard(source, warnings) {
+    const visible = [];
+    let start = 0;
+    let open = source.indexOf('/*');
+    while (open !== -1) {
+      const close = source.indexOf('*/', open + 2);
+      if (close === -1) {
+        warnings.push('An unclosed boneyard comment was kept as screenplay text.');
+        break;
+      }
+      visible.push(source.slice(start, open));
+      start = close + 2;
+      open = source.indexOf('/*', start);
+    }
+    if (start) warnings.push('Boneyard text omitted.');
+    visible.push(source.slice(start));
+    return visible.join('');
+  }
   function importText(source,format='fountain'){
     if(source.length>5e6)throw new Error('Text imports are limited to 5 MB.');
     const doc=M.blankDocument(),warnings=[];doc.paragraphs=[];doc.titlePage.enabled=false;
@@ -137,7 +155,7 @@
       const lines=source.replace(/\r/g,'').split('\n');if(lines.shift()!=='# Azkript structured screenplay v1')throw new Error('Missing structured screenplay header.');
       for(const line of lines){if(!line)continue;const at=line.indexOf('\t');if(at<1)throw new Error('Invalid structured paragraph.');const value=JSON.parse(line.slice(at+1));if(typeof value!=='string')throw new Error('Paragraph text must be a string.');add(line.slice(0,at),value);}
     }else{
-      let dialogue=false,previousCue=null,inComment=false;const lines=source.replace(/\r\n?/g,'\n').split('\n');let i=0;
+      let dialogue=false,previousCue=null;const lines=stripFountainBoneyard(source,warnings).replace(/\r\n?/g,'\n').split('\n');let i=0;
       while(i<lines.length&&/^(Title|Author|Credit|Source|Draft date|Contact):/i.test(lines[i])){const at=lines[i].indexOf(':');const field=lines[i].slice(0,at).toLowerCase();if(field==='title'||field==='author')doc[field]=lines[i].slice(at+1).trim();i++;}
       for(;i<lines.length;i++){
         let s=lines[i].trim();
@@ -149,7 +167,6 @@
           }else dialogue=false;
           continue;
         }
-        if(s.startsWith('/*'))inComment=true;if(inComment){if(s.includes('*/'))inComment=false;warnings.push('Boneyard text omitted.');continue;}
         if(/^(#|=|\[\[)/.test(s)){warnings.push('Outline or note line omitted: '+s.slice(0,80));dialogue=false;previousCue=null;continue;}
         const unescape=v=>v.replace(/\\([\\*_\[\]])/g,'$1');let type;
         const separated=!lines[i-1]?.trim()&&!lines[i+1]?.trim();
@@ -179,15 +196,16 @@
           Object.assign(p,{dualGroup:doc.paragraphs[previousCue].dualGroup,dualSide:1});
         }else if(!dialogue)previousCue=null;
       }
-      if(inComment)warnings.push('Unclosed boneyard comment.');warnings.push('Fountain emphasis is imported as literal text; review inferred elements before applying.');
+      warnings.push('Fountain emphasis is imported as literal text; review inferred elements before applying.');
     }
     if(!doc.paragraphs.length)throw new Error('No screenplay paragraphs were found.');
     return {doc:M.normalizeDocument(doc),warnings:[...new Set(warnings)],elements:doc.paragraphs.map(p=>({type:p.type,text:text(p)}))};
   }
   function readPlan(doc){
     const settings=doc.production?.read||{},rate=Math.max(60,Math.min(300,Number(settings.wordsPerMinute)||150)),items=[],scenes=[];
-    const overrides=Object.entries(settings.pronunciations||{}).filter(([a])=>a).sort((a,b)=>b[0].length-a[0].length);
-    const spoken=s=>{if(!overrides.length)return s;const pattern=new RegExp(overrides.map(([a])=>a.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');return s.replace(pattern,match=>settings.pronunciations[match]);};
+    const overrides=Object.keys(settings.pronunciations||{}).filter(Boolean).sort((a,b)=>b.length-a.length);
+    const pattern=overrides.length ? new RegExp(overrides.map(a=>a.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g') : null;
+    const spoken=s=>pattern ? s.replace(pattern,match=>settings.pronunciations[match]) : s;
     const allScenes=M.getScenes(doc);if(!allScenes.length||allScenes[0].startIndex>0)allScenes.unshift({number:'Front matter',heading:'Unscened paragraphs',startIndex:0,endIndex:allScenes[0]?.startIndex??doc.paragraphs.length});
     for(const scene of allScenes){if(scene.omit)continue;let speaker='Narrator',seconds=0;
       for(const p of doc.paragraphs.slice(scene.startIndex,scene.endIndex)){if(p.type==='Character'){speaker=text(p).replace(/\s*\([^)]*\)\s*$/,'').trim().toUpperCase();continue;}if(!['Dialogue','Action','Scene Heading','Parenthetical'].includes(p.type))continue;

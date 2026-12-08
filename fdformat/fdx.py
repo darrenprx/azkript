@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import re
 import textwrap
 from dataclasses import dataclass, field
@@ -22,8 +23,6 @@ FDX_VERSION = "6"
 _STYLE_CSS = {
     "Bold": ("font-weight", "700"),
     "Italic": ("font-style", "italic"),
-    "Underline": ("text-decoration", "underline"),
-    "Strikethrough": ("text-decoration", "line-through"),
     "AllCaps": ("text-transform", "uppercase"),
     "HiddenText": ("display", "none"),
     "Superscript": ("vertical-align", "super"),
@@ -35,9 +34,10 @@ def _float(value: str | None, default: float | None = None) -> float | None:
     if value is None or value == "":
         return default
     try:
-        return float(value)
+        number = float(value)
     except ValueError:
         return default
+    return number if math.isfinite(number) else default
 
 
 def _int(value: str | None, default: int | None = None) -> int | None:
@@ -91,7 +91,11 @@ class FontSpec:
             declarations.append(f"color: {self.color}")
         if self.background:
             declarations.append(f"background-color: {self.background}")
-        for token in sorted(style_tokens(self.style)):
+        tokens = style_tokens(self.style)
+        decorations = [name for token, name in (("Underline", "underline"), ("Strikethrough", "line-through")) if token in tokens]
+        if decorations:
+            declarations.append(f"text-decoration: {' '.join(decorations)}")
+        for token in sorted(tokens):
             declaration = _STYLE_CSS.get(token)
             if declaration:
                 declarations.append(f"{declaration[0]}: {declaration[1]}")
@@ -422,10 +426,10 @@ class PageLayout:
         return cls(
             width=width or 8.5,
             height=height or 11.0,
-            top_margin=_float(layout.get("TopMargin"), 72.0) or 72.0,
-            bottom_margin=_float(layout.get("BottomMargin"), 72.0) or 72.0,
-            header_margin=_float(layout.get("HeaderMargin"), 36.0) or 36.0,
-            footer_margin=_float(layout.get("FooterMargin"), 36.0) or 36.0,
+            top_margin=_float(layout.get("TopMargin"), 72.0),
+            bottom_margin=_float(layout.get("BottomMargin"), 72.0),
+            header_margin=_float(layout.get("HeaderMargin"), 36.0),
+            footer_margin=_float(layout.get("FooterMargin"), 36.0),
             uses_smart_quotes=_bool(layout.get("UsesSmartQuotes")),
             break_dialogue_and_action_at_sentences=_bool(
                 layout.get("BreakDialogueAndActionAtSentences")

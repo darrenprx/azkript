@@ -110,6 +110,19 @@ class FDXDocumentTests(unittest.TestCase):
         self.assertIn("Test", rendered)
         self.assertIn("Left side.", rendered)
 
+    def test_layout_keeps_zero_margins_and_ignores_nonfinite_dimensions(self) -> None:
+        source = SYNTHETIC.replace('TopMargin="72"', 'TopMargin="0"')
+        source = source.replace('HeaderMargin="36"', 'HeaderMargin="0"')
+        source = source.replace('Width="8.50"', 'Width="NaN"').replace('Height="11.00"', 'Height="Infinity"')
+        layout = FDXDocument.from_bytes(source.encode("utf-8")).page_layout
+        self.assertEqual((layout.top_margin, layout.header_margin), (0, 0))
+        self.assertEqual((layout.width, layout.height), (8.5, 11.0))
+
+    def test_render_html_keeps_both_text_decorations(self) -> None:
+        source = SYNTHETIC.replace('Style="Italic"', 'Style="Underline+Strikethrough"')
+        rendered = FDXDocument.from_bytes(source.encode("utf-8")).render_html()
+        self.assertIn("text-decoration: underline line-through", rendered)
+
     def test_validation_and_duplicate_ids(self) -> None:
         codes = [issue.code for issue in self.document.validate()]
         self.assertGreaterEqual(codes.count("unregistered-paragraph-type"), 2)

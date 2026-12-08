@@ -15,17 +15,13 @@ const canonicalPath = value => {
 };
 
 function decodeDocumentBytes(buffer) {
-  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
-    if (buffer.length % 2) throw new Error("The UTF-16 file has an incomplete character.");
-    return buffer.subarray(2).toString("utf16le");
+  const encoding = buffer[0] === 0xff && buffer[1] === 0xfe ? "utf-16le"
+    : buffer[0] === 0xfe && buffer[1] === 0xff ? "utf-16be" : "utf-8";
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(buffer);
+  } catch (cause) {
+    throw new Error(`The file contains invalid ${encoding.toUpperCase()} text.`, { cause });
   }
-  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
-    const bytes = Buffer.from(buffer.subarray(2));
-    if (bytes.length % 2) throw new Error("The UTF-16 file has an incomplete character.");
-    bytes.swap16();
-    return bytes.toString("utf16le");
-  }
-  return buffer.toString("utf8").replace(/^\uFEFF/, "");
 }
 
 async function readFileVersion(filePath, { includeContents = false, includeBuffer = false, maxBytes = MAX_BYTES } = {}) {

@@ -64,6 +64,18 @@ test("prior-file backups retain Unicode and UTF-16 text with exact byte hashes",
   assert.equal(await store.createFile(path.join(root, "missing.fdx")), null);
 });
 
+test("desktop imports reject malformed text instead of replacing characters", async t => {
+  const file = path.join(await sandbox(t), "draft.fdx");
+  const xml = "<FinalDraft>中文 😀</FinalDraft>";
+  await fs.writeFile(file, Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(xml, "utf16le").swap16()]));
+  assert.equal((await readFileVersion(file, { includeContents: true })).contents, xml);
+  for (const [invalid, encoding] of [[Buffer.from([0xc3, 0x28]), /UTF-8/], [Buffer.from([0xff, 0xfe, 0x00, 0xd8]), /UTF-16LE/]]) {
+    await fs.writeFile(file, invalid);
+    assert.equal((await readFileVersion(file)).identity, sha256(invalid), "conflict checks can still identify the raw bytes");
+    await assert.rejects(readFileVersion(file, { includeContents: true }), encoding);
+  }
+});
+
 test("retention bounds concurrent snapshots per document without deleting another document", async t => {
   const root = await sandbox(t), store = new BackupStore(path.join(root, "history"), { maxEntries: 3 });
   const kept = await store.create({ documentId: "other", document: doc("other") });

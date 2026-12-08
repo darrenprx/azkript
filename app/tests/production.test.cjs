@@ -95,6 +95,12 @@ test('Fountain blank lines end speech and dual dialogue stays within consecutive
   assert.equal(paragraphs.at(-1).alignment, 'center');
   assert.match(T.exportText(doc), /First line\.\n  \nSecond line\./);
 });
+test('Fountain boneyards omit only complete comments and retain the surrounding script', () => {
+  const imported = T.importText('!Before /* omit me */and after.\n\n/*\nINT. REMOVED SCENE - DAY\n*/!Still here.\n\n!Keep this /* unfinished comment.\n\n!Last line.');
+  assert.deepEqual(imported.elements.map(item => item.text), ['Before and after.', 'Still here.', 'Keep this /* unfinished comment.', 'Last line.']);
+  assert.ok(imported.warnings.includes('Boneyard text omitted.'));
+  assert.ok(imported.warnings.some(warning => warning.includes('unclosed boneyard')));
+});
 test('31: scene timing, literal pronunciation and speaker profiles are deterministic and omit omitted scenes',()=>{
   const d=fixture();d.production.read={wordsPerMinute:120,pronunciations:{'Line':'Lynn','Lynn':'WRONG'},profiles:{MARA:{voice:'Test voice',rate:1.2,pitch:0.8}}};
   const r=T.readPlan(d);assert.equal(r.scenes.length,3);assert.match(r.items.find(i=>i.speaker==='MARA').text,/Lynn/);assert.doesNotMatch(r.items.find(i=>i.speaker==='MARA').text,/WRONG/);assert.equal(r.items.find(i=>i.speaker==='MARA').profile.voice,'Test voice');
