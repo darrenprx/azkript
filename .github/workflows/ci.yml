@@ -33,6 +33,7 @@ jobs:
       - name: Check publishable repository content
         run: node scripts/check-repository-content.cjs --history
       - name: Install dependencies
+        id: install-dependencies
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -40,12 +41,6 @@ jobs:
           exit $LASTEXITCODE
       - name: Source and publication checks
         run: npm run test:public
-      - name: Dependency security audit
-        run: |
-          npm audit --audit-level=moderate
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip_audit --strict -r requirements-dev.txt
-          exit $LASTEXITCODE
       - name: JavaScript regression tests
         run: npm test
       - name: Python format tests
@@ -65,4 +60,12 @@ jobs:
           node desktop/tests/document-safety-electron.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:security
+          exit $LASTEXITCODE
+      - name: Dependency security audit
+        if: ${{ !cancelled() && steps.install-dependencies.outcome == 'success' }}
+        run: |
+          npm audit --audit-level=moderate
+          $npmAudit = $LASTEXITCODE
+          python -m pip_audit --strict -r requirements-dev.txt
+          if ($npmAudit -ne 0) { exit $npmAudit }
           exit $LASTEXITCODE

@@ -88,7 +88,7 @@
   "devDependencies": {
     "electron": "44.11.3",
     "electron-builder": "26.18.0",
-    "minimatch": "11.0.8",
+    "minimatch": "11.0.11",
     "playwright-core": "1.58.2"
   },
   "overrides": {
@@ -98,7 +98,9 @@
         "glob": "14.0.6"
       }
     },
-    "minimatch@>=7.0.0 <11.0.1": "11.0.8"
+    "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+    "minimatch@>=7.0.0 <11.0.11": "$minimatch",
+    "tar@<8.1.5": "8.1.5"
   },
   "build": {
     "appId": "com.azkript.desktop",
