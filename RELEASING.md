@@ -61,6 +61,10 @@ packaged security, desktop, production, story and workspace checks use the
 generated executable. The real portable wrapper and silent installer lifecycle
 run in the disposable hosted Windows VM, including uninstall, same-version
 reinstall, existing/missing file-default preservation and a profile-data marker.
+For a new public beta, supply `previous_version` and `previous_sha256` to the
+workflow using the preceding public setup artifact. The disposable guest
+installs that exact setup, seeds a saved draft, recovery draft and preference,
+upgrades in place, and verifies the data and existing file defaults.
 
 The workflow generates `dist/QA-VERIFICATION.json` only after the required checks
 pass. It binds evidence to the current clean commit and exact artifact hashes,

@@ -3,7 +3,10 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$OutputDirectory,
-  [switch]$DisposableGuest
+  [switch]$DisposableGuest,
+  [string]$PreviousInstaller,
+  [string]$PreviousVersion,
+  [string]$PreviousSHA256
 )
 $ErrorActionPreference = 'Stop'
 $guestComputer = Get-CimInstance Win32_ComputerSystem
@@ -64,9 +67,22 @@ try {
       Set-Item -LiteralPath $previousCommandKey -Value ('"' + $env:WINDIR + '\System32\notepad.exe" "%1"')
     }
     $setup = Join-Path $guestWork $manifest.installer
+    $installedApp = Join-Path $guestInstall 'Azkript.exe'
+    $profileMarkerDirectory = Join-Path $env:APPDATA 'Azkript'
+    $currentVersion = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+    if ($PreviousInstaller -or $PreviousVersion -or $PreviousSHA256) {
+      Assert-Guest ($PreviousInstaller -and $PreviousVersion -match '^\d+\.\d+\.\d+$' -and $PreviousSHA256 -match '^[a-f0-9]{64}$') 'Previous installer has a version and pinned hash'
+      Assert-Guest ([version]$PreviousVersion -lt [version]$currentVersion) 'Previous release predates the candidate'
+      $previousHash = (Get-FileHash -LiteralPath $PreviousInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+      Assert-Guest ($previousHash -eq $PreviousSHA256) 'Published previous setup matches its pinned SHA256'
+      Invoke-Hidden $PreviousInstaller @('/S','/currentuser',('/D=' + $guestInstall))
+      $upgradeDraft = Join-Path $guestRoot 'Upgrade draft.fdx'
+      & $guestNode 'desktop/tests/release-upgrade-electron.cjs' seed $installedApp $profileMarkerDirectory $upgradeDraft $PreviousVersion *> 'reports/upgrade-seed.log'
+      Assert-Guest ($LASTEXITCODE -eq 0) 'Published version wrote a draft, recovery data and a preference'
+      $upgradeDraftHash = (Get-FileHash -LiteralPath $upgradeDraft -Algorithm SHA256).Hash
+    }
     $guestReport.actualInstallerExecuted = $true
     Invoke-Hidden $setup @('/S','/currentuser',('/D=' + $guestInstall))
-    $installedApp = Join-Path $guestInstall 'Azkript.exe'
     Assert-Guest (Test-Path -LiteralPath $installedApp) 'Installer created executable at requested directory'
     Assert-Guest ((Get-FileHash -LiteralPath $installedApp -Algorithm SHA256).Hash.ToLowerInvariant() -eq $manifest.installedExecutableSHA256) 'Installed executable matches verified distribution payload'
     Assert-Guest ((Get-FileHash -LiteralPath (Join-Path $guestInstall 'resources\app.asar') -Algorithm SHA256).Hash.ToLowerInvariant() -eq $manifest.appAsarSHA256) 'Installed application archive matches verified distribution payload'
@@ -84,6 +100,12 @@ try {
     $openCommandKey = Get-Item -LiteralPath 'HKCU:\Software\Classes\Azkript Screenplay\shell\open\command'
     Assert-Guest ($openCommandKey.GetValue('') -eq ('"' + $installedApp + '" "%1"')) 'Open command quotes both executable and document paths'
     Assert-Guest (-not (Get-Process Azkript -ErrorAction SilentlyContinue)) 'Silent setup did not launch app automatically'
+    if ($PreviousInstaller) {
+      Assert-Guest ((Get-FileHash -LiteralPath $upgradeDraft -Algorithm SHA256).Hash -eq $upgradeDraftHash) 'Upgrade preserved saved draft bytes'
+      & $guestNode 'desktop/tests/release-upgrade-electron.cjs' verify $installedApp $profileMarkerDirectory $upgradeDraft $currentVersion *> 'reports/upgrade-verify.log'
+      Assert-Guest ($LASTEXITCODE -eq 0) 'Candidate reopened the prior draft and read its recovery data and preference'
+      $guestReport['upgrade'] = @{ fromVersion = $PreviousVersion; fromInstallerSHA256 = $previousHash; toVersion = $currentVersion; passed = $true }
+    }
     $env:AZKRIPT_TEST_EXECUTABLE = $installedApp
     & $guestNode 'desktop/tests/electron-smoke.cjs' *> 'reports/installed-app.log'
     Assert-Guest ($LASTEXITCODE -eq 0) 'Installed app passed full desktop smoke'
@@ -91,7 +113,6 @@ try {
     Assert-Guest ($LASTEXITCODE -eq 0) 'Installed app passed native accessibility backend and composition regressions'
     & $guestNode 'desktop/tests/background-isolation-electron.cjs' *> 'reports/installed-background-guards.log'
     Assert-Guest ($LASTEXITCODE -eq 0) 'Installed app passed background native-dialog and crash-recovery guards'
-    $profileMarkerDirectory = Join-Path $env:APPDATA 'Azkript'
     New-Item -ItemType Directory -Path $profileMarkerDirectory -Force | Out-Null
     $profileMarker = Join-Path $profileMarkerDirectory 'uninstall-preservation-test.txt'
     Set-Content -LiteralPath $profileMarker -Value 'Guest-only private data must survive uninstall.'
@@ -148,7 +169,7 @@ try {
 finally {
   $guestReport.finishedAt = (Get-Date).ToUniversalTime().ToString('o')
   $guestReport | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'package-lifecycle.json') -Encoding UTF8
-  foreach ($resultFile in @('portable-launcher.log','portable-launcher-verification.json','installed-app.log','reinstalled-app.log','installed-accessibility.log','native-accessibility.json','installed-background-guards.log')) {
+  foreach ($resultFile in @('portable-launcher.log','portable-launcher-verification.json','installed-app.log','reinstalled-app.log','installed-accessibility.log','native-accessibility.json','installed-background-guards.log','upgrade-seed.log','upgrade-verify.log')) {
     Copy-Item -LiteralPath (Join-Path $guestWork ('reports\' + $resultFile)) -Destination $OutputDirectory -Force -ErrorAction SilentlyContinue
   }
 }

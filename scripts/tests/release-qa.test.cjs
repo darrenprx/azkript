@@ -42,6 +42,17 @@ test('release QA rejects stale, incomplete and duplicate artifact evidence', () 
   }
 });
 
+test('release QA binds an installer upgrade to the requested published setup', () => {
+  const item = evidence();
+  const sha256 = 'a'.repeat(64);
+  item.previousRelease = { version: '1.1.0', sha256 };
+  assert.throws(() => createReceipt(item), /Upgrade evidence/);
+  item.lifecycle.upgrade = { fromVersion: '1.1.0', fromInstallerSHA256: sha256, toVersion: '1.2.0', passed: true };
+  assert.deepEqual(createReceipt(item).automated.installerLifecycle.upgrade, item.lifecycle.upgrade);
+  item.lifecycle.upgrade.fromInstallerSHA256 = 'b'.repeat(64);
+  assert.throws(() => createReceipt(item), /Upgrade evidence/);
+});
+
 test('release QA rejects dirty source, missing installer execution and failed suites', () => {
   for (const change of [
     item => { item.release.sourceCommit = 'old'; },

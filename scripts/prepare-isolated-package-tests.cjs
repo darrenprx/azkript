@@ -11,7 +11,7 @@ const hash = filename => crypto.createHash("sha256").update(fs.readFileSync(path
 const artifacts = [`dist/Azkript-${version}-portable.exe`, `dist/Azkript-Setup-${version}.exe`];
 fs.mkdirSync(staging, { recursive: true });
 fs.mkdirSync(output, { recursive: true });
-for (const relative of [...artifacts, "package.json", "examples/sample.fdx", "app/tests/fixtures/native-production.fdx", "desktop/tests/accessibility-electron.cjs", "desktop/tests/background-isolation-electron.cjs", "desktop/tests/electron-smoke.cjs", "desktop/tests/portable-launcher.cjs", "scripts/test-portable-launcher.cjs", "scripts/test-packages-in-guest.ps1"]) {
+for (const relative of [...artifacts, "package.json", "examples/sample.fdx", "app/tests/fixtures/native-production.fdx", "desktop/tests/accessibility-electron.cjs", "desktop/tests/background-isolation-electron.cjs", "desktop/tests/electron-smoke.cjs", "desktop/tests/portable-launcher.cjs", "desktop/tests/release-upgrade-electron.cjs", "scripts/test-portable-launcher.cjs", "scripts/test-packages-in-guest.ps1"]) {
   const destination = path.join(staging, relative);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.copyFileSync(path.join(root, relative), destination);

@@ -2,6 +2,13 @@ name: Build versioned Windows beta
 
 on:
   workflow_dispatch:
+    inputs:
+      previous_version:
+        description: Published Windows beta version to upgrade from (optional)
+        type: string
+      previous_sha256:
+        description: SHA-256 of that beta's setup EXE
+        type: string
 
 permissions:
   contents: read
@@ -13,6 +20,8 @@ jobs:
     env:
       ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.electron-cache/builder
       ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache/electron
+      AZKRIPT_PREVIOUS_VERSION: ${{ inputs.previous_version }}
+      AZKRIPT_PREVIOUS_SHA256: ${{ inputs.previous_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,8 +94,22 @@ jobs:
         run: |
           node scripts/prepare-isolated-package-tests.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          powershell.exe -NoProfile -File reports/isolated-package-bundle/scripts/test-packages-in-guest.ps1 -OutputDirectory "$env:GITHUB_WORKSPACE/reports/isolated-package-results" -DisposableGuest
-          exit $LASTEXITCODE
+          $guestOptions = @{ OutputDirectory = "$env:GITHUB_WORKSPACE/reports/isolated-package-results"; DisposableGuest = $true }
+          $previousVersion = $env:AZKRIPT_PREVIOUS_VERSION
+          $previousSHA256 = $env:AZKRIPT_PREVIOUS_SHA256
+          if ($previousVersion -or $previousSHA256) {
+            if ($previousVersion -notmatch '^\d+\.\d+\.\d+$' -or $previousSHA256 -notmatch '^[a-f0-9]{64}$') {
+              throw 'Specify a published release version and a SHA-256 together.'
+            }
+            $installerName = "Azkript-Setup-$previousVersion.exe"
+            $previousInstaller = Join-Path $env:RUNNER_TEMP $installerName
+            $previousUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v$previousVersion/$installerName"
+            Invoke-WebRequest -Uri $previousUrl -OutFile $previousInstaller
+            $guestOptions.PreviousInstaller = $previousInstaller
+            $guestOptions.PreviousVersion = $previousVersion
+            $guestOptions.PreviousSHA256 = $previousSHA256
+          }
+          & reports/isolated-package-bundle/scripts/test-packages-in-guest.ps1 @guestOptions
       - name: Generate hash-bound QA receipt
         run: |
           $files = @('win-unpacked/Azkript.exe') + @((Get-Content dist/release.json -Raw | ConvertFrom-Json).artifacts.file)

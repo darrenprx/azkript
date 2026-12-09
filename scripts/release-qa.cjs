@@ -48,6 +48,13 @@ function createReceipt(evidence) {
   assert.equal(lifecycle.sameVersionReinstall, true, 'Reinstall acceptance did not pass');
   assert.equal(lifecycle.missingDefaultsPreserved, true, 'Missing-default acceptance did not pass');
   artifactMatches(release.artifacts, lifecycle.artifacts, 'Installer lifecycle');
+  const upgrade = evidence.previousRelease && {
+    fromVersion: evidence.previousRelease.version,
+    fromInstallerSHA256: evidence.previousRelease.sha256.toLowerCase(),
+    toVersion: release.version,
+    passed: true,
+  };
+  if (upgrade) assert.deepEqual(lifecycle.upgrade, upgrade, 'Upgrade evidence does not match the requested published build');
   artifactMatches(release.artifacts, payloads.artifacts, 'Wrapper payloads');
   for (const item of payloads.artifacts) {
     assert.equal(item.payloads['resources/app.asar'].sha256, release.payloads.appArchiveSHA256, 'Wrapper contains a different application archive');
@@ -73,14 +80,15 @@ function createReceipt(evidence) {
       npmVulnerabilities: 0, pythonVulnerabilities: 0, packagedSourceAndRenderGate: true, distributionPayloadChecks: true,
       packagedSecurityProductionStoryWorkspace: true, actualPortableWrapper: true,
       installerLifecycle: { operatingSystemIsolation: true, install: true, uninstall: true, sameVersionReinstall: true,
-        checks: lifecycle.checks.length, existingDefaultsPreserved: true, missingDefaultsPreserved: true, profileMarkerPreserved: true },
+        checks: lifecycle.checks.length, existingDefaultsPreserved: true, missingDefaultsPreserved: true, profileMarkerPreserved: true,
+        ...(upgrade ? { upgrade } : {}) },
     },
     manualNotClaimed: [
       'Visible installer-wizard acceptance on a supported physical Windows machine',
       'Physical IME behavior and real screen-reader speech',
       'Real publisher signing and signed cross-version upgrade/rollback',
       'Licensed originating-editor interoperability and exact pagination parity',
-      'Actual user-profile migration across different application versions',
+      'Migration of an existing non-test Windows profile',
     ],
   };
 }
@@ -109,6 +117,7 @@ function main() {
     packaged: { security: json('reports/public-readiness/security-desktop.json'), production: json('reports/production-upgrade/desktop.json'),
       story: json('reports/story-upgrade/packaged-desktop.json'), workspace: json('reports/workspace-upgrade/desktop.json') },
     workflowRun: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null,
+    previousRelease: process.env.AZKRIPT_PREVIOUS_VERSION && { version: process.env.AZKRIPT_PREVIOUS_VERSION, sha256: process.env.AZKRIPT_PREVIOUS_SHA256 },
   });
   const content = JSON.stringify(receipt, null, 2) + '\n';
   assert.equal(require('./check-repository-content.cjs').inspect('QA-VERIFICATION.json', Buffer.from(content)), null, 'QA receipt must not contain private paths or credentials');
