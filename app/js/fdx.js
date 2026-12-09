@@ -1376,7 +1376,7 @@
     risks.push({ code: "vendor-runtime-unverified", severity: "info", message: "Final Draft application open/save behavior and matching pagination need a trusted vendor-runtime check." });
     return { mode: source ? "preserve-source" : "new-document", documentId: normalized.documentId,
       sourceFingerprint: normalized.sourceFingerprint, formatVersion: normalized.formatVersion,
-      summary: source ? "Original FDX XML is retained; edits patch the modeled fields." : "New FDX with native screenplay fields and an app-only metadata section.",
+      summary: source ? "Azkript keeps the source XML while editing. The findings below describe the outgoing copy." : "New FDX with native screenplay fields and an app-only metadata section.",
       preserved, mapped, risks, recommendSaveCopy: risks.some(risk => risk.severity === "warning"), vendorVerified: false };
   }
 

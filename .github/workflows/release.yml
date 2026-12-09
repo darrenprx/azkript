@@ -70,6 +70,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:interchange
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node app/tests/practical-browser.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:story
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:polish
