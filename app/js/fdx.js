@@ -535,7 +535,7 @@
     return Object.fromEntries(fields.map(key => [key, doc[key]]));
   }
 
-  function parse(xmlText) {
+  function parseRoot(xmlText) {
     if (typeof DOMParser === "undefined") {
       throw new Error("FDX parsing needs a browser DOMParser.");
     }
@@ -549,7 +549,10 @@
     if (tagName(root) !== "finaldraft") {
       throw new Error("Not an FDX document: root element is not FinalDraft.");
     }
+    return root;
+  }
 
+  function parse(xmlText, root = parseRoot(xmlText)) {
     const warnings = [];
     const studio = parseAzkriptData(root);
     const paragraphs = [];
@@ -1417,11 +1420,28 @@
     for (const board of nodes("DisplayBoard").filter(node => node.getAttribute("Type") === "Beat")) for (const node of directChildren(board, "item")) if (!beats.has(node.getAttribute("Id"))) errors.push(`Board item refers to missing beat ${node.getAttribute("Id")}`);
     for (const name of ["Member", "Narrator"]) for (const node of nodes(name)) if (node.getAttribute("Actor") && !actors.has(node.getAttribute("Actor"))) errors.push(`Cast ${name} ${node.getAttribute("Character") || ""} refers to missing actor ${node.getAttribute("Actor")}`);
     for (const node of nodes("Text")) if (node.hasAttribute("TagNumber") && !tags.has(node.getAttribute("TagNumber"))) errors.push(`Text refers to missing tag number ${node.getAttribute("TagNumber")}`);
+    const paragraphIds = new Set(nodes("Paragraph").map(node => node.getAttribute("id")));
     for (const node of nodes("LockedPage")) {
       for (const name of ["Position", "LevelIndex", "LockLevel"]) if (node.hasAttribute(name) && (!/^\d+$/.test(node.getAttribute(name)))) errors.push(`LockedPage ${node.getAttribute("PageNumber")} has invalid ${name}`);
-      if (node.hasAttribute("ParagraphId") && !nodes("Paragraph").some(p => p.getAttribute("id") === node.getAttribute("ParagraphId"))) errors.push(`LockedPage refers to missing paragraph ${node.getAttribute("ParagraphId")}`);
+      if (node.hasAttribute("ParagraphId") && !paragraphIds.has(node.getAttribute("ParagraphId"))) errors.push(`LockedPage refers to missing paragraph ${node.getAttribute("ParagraphId")}`);
     }
     return errors;
+  }
+
+  function exchangeStructure(xmlText) {
+    const root = parseRoot(xmlText), content = firstChild(root, "content");
+    if (!content) throw new Error("FDX has no Content section.");
+    const paragraphs = flatBody(content);
+    const issues = [], ids = new Set();
+    for (const paragraph of paragraphs) {
+      const id = paragraph.getAttribute("id");
+      if (id && ids.has(id)) issues.push({ code: "duplicate-paragraph-id", message: `Duplicate screenplay paragraph ID: ${id}` });
+      if (id) ids.add(id);
+    }
+    if (!paragraphs.length) issues.push({ code: "empty-screenplay", message: "The file contains no screenplay paragraphs." });
+    if (directChildren(root, "content").length > 1) issues.push({ code: "duplicate-content", message: "The file contains more than one screenplay Content section." });
+    issues.push(...metadataErrors(root).map(message => ({ code: "native-reference", message })));
+    return { root, paragraphs, issues };
   }
 
   function ensureNativeSection(root, name) {
@@ -1742,6 +1762,7 @@
     parse,
     serialize,
     compatibility,
+    exchangeStructure,
     nativeMetadata,
     updateNativeMetadata,
     download,

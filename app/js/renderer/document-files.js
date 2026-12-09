@@ -29,6 +29,7 @@ window.AzkriptRenderer.fileActions = function ({
   let versionBackupError = null;
   let backupTimer = null;
   let lastVersionSnapshot = 0;
+  let lastWrittenFDX = null;
   /* Storage keys. Current names are azkript.*; the pre-rename fdstudio.* names
    * are read once so an existing workspace opens with its document and
    * preferences intact, then dropped after the migrated value is written. */
@@ -759,6 +760,7 @@ window.AzkriptRenderer.fileActions = function ({
       modalActions.toast("Save in progress", "Wait for the current save to finish before changing documents.", "info");
       return false;
     }
+    lastWrittenFDX = null;
     featurePanels.workspaceUI?.beforeLoad();
     clearTimeout(backupTimer);
     clearTimeout(saveTimer);
@@ -813,7 +815,7 @@ window.AzkriptRenderer.fileActions = function ({
     }
   }
 
-  async function saveDocument({ silent = false, saveAs = false, forClose = false } = {}) {
+  async function saveDocument({ silent = false, saveAs = false, forClose = false, reviewedOutput = null } = {}) {
     if (!isDesktop) {
       if (forClose) return saveLocal(silent);
       return saveLocal(silent);
@@ -822,14 +824,28 @@ window.AzkriptRenderer.fileActions = function ({
       if (forClose) desktop.cancelClose();
       return false;
     }
+    if (reviewedOutput && (reviewedOutput.generation !== documentSession.generation || reviewedOutput.version !== documentSession.editVersion)) {
+      if (forClose) desktop.cancelClose();
+      openCompatibilityInspector();
+      return false;
+    }
     documentSession.saving = true;
     updateSaveState();
     const generation = documentSession.generation;
     const version = documentSession.editVersion;
     const savedDoc = cloneDocument(documentSession.doc);
     try {
-      const protectedSourcePath = !documentSession.hasSafetyCopy && savedDoc.sourceFDX && documentSession.filePath && FDX.compatibility(savedDoc).recommendSaveCopy ? documentSession.filePath : null;
-      const contents = FDX.serialize(savedDoc);
+      const contents = reviewedOutput?.contents ?? FDX.serialize(savedDoc);
+      const checkSource = !documentSession.hasSafetyCopy && savedDoc.sourceFDX && documentSession.filePath;
+      const previous = lastWrittenFDX || savedDoc.sourceFDX;
+      const opaque = documentSession.filePath && previous && !reviewedOutput ? FDXExchange.opaqueLosses(savedDoc, contents, previous) : [];
+      if (opaque.length) {
+        if (forClose) desktop.cancelClose();
+        if (!silent) openCompatibilityInspector(contents);
+        return false;
+      }
+      const protectSource = reviewedOutput || (checkSource && FDX.compatibility(savedDoc).recommendSaveCopy);
+      const protectedSourcePath = protectSource ? documentSession.filePath : null;
       const result = await desktop.saveFile({
         path: saveAs || protectedSourcePath ? null : documentSession.filePath,
         saveAs: saveAs || Boolean(protectedSourcePath),
@@ -845,7 +861,7 @@ window.AzkriptRenderer.fileActions = function ({
       }
       if (result?.copyRequired) {
         if (forClose) desktop.cancelClose();
-        modalActions.toast("Choose a separate copy", "This edit may affect retained production references. The original file was not overwritten.", "warning", 7000);
+        modalActions.toast("Choose a separate copy", "Choose a different filename to keep the original intact.", "warning", 7000);
         openCompatibilityInspector(); return false;
       }
       if (result && result.conflict) {
@@ -865,6 +881,7 @@ window.AzkriptRenderer.fileActions = function ({
         return false;
       }
       documentSession.filePath = result.path;
+      lastWrittenFDX = { xml: contents, paragraphBindings: savedDoc.paragraphs.map(p => p.id) };
       if (protectedSourcePath) documentSession.hasSafetyCopy = true;
       documentSession.fileName = result.name;
       documentSession.fileIdentity = result.identity || documentSession.fileIdentity;
@@ -1024,21 +1041,34 @@ window.AzkriptRenderer.fileActions = function ({
       }));
     } catch (error) { modalActions.toast("Version history unavailable", error.message, "error"); }
   }
-  function openCompatibilityInspector() {
-    const info = typeof FDX.compatibility === "function" ? FDX.compatibility(documentSession.doc) : null;
+  function openCompatibilityInspector(contents) {
+    const doc = documentSession.doc;
+    const info = FDX.compatibility(doc);
+    const generation = documentSession.generation, version = documentSession.editVersion;
+    let review, problem;
+    try { review = FDXExchange.reviewOutput(doc, typeof contents === "string" ? contents : undefined, lastWrittenFDX || doc.sourceFDX); }
+    catch (error) { problem = error.message; }
+    const mismatches = review?.checked.filter(item => !item.retained) || [];
+    const outputNotes = [...(review?.opaque || []), ...(review?.issues || [])];
     modalActions.openDialog({ eyebrow: "FDX exchange", title: "Compatibility review", wide: true,
-      body: `<p>${escapeHtml(info?.summary || "Review the document before exchanging it with another editor.")}</p>
-        ${(info?.risks || []).map(risk => `<div class="dialog-note">${escapeHtml(risk.message)}</div>`).join("")}
-        <div class="dialog-note">Original vendor data can be retained without being editable here. Save a copy when sharing a draft. Matching pagination and a trusted Final Draft open/save cycle still require reference verification.</div>
-        <h3>Editable fields</h3><ul>${(info?.mapped || []).map(row => `<li>${escapeHtml(row.label || row.name)}</li>`).join("")}</ul>
-        <details class="safety-details"><summary>Preserved original metadata (${info?.preserved?.length || 0} sections)</summary>
-          <ul>${(info?.preserved || []).map(row => `<li><strong>${escapeHtml(row.label || row.name)}</strong> — ${escapeHtml(row.detail || "Preserved")}</li>`).join("")}</ul></details>
+      body: `<p>${escapeHtml(info.summary)}</p>
+        ${problem ? `<div class="dialog-note" role="alert">${escapeHtml(problem)}</div>` : ""}
+        ${mismatches.map(item => `<div class="dialog-note">${escapeHtml(item.label)} differs after reopening the outgoing copy.</div>`).join("")}
+        ${outputNotes.slice(0, 30).map(item => `<div class="dialog-note">${escapeHtml(item.message)}</div>`).join("")}
+        ${outputNotes.length > 30 ? `<p>Showing 30 of ${outputNotes.length} findings.</p>` : ""}
+        ${info.risks.map(risk => `<div class="dialog-note">${escapeHtml(risk.message)}</div>`).join("")}
+        ${review?.hasAzkriptData ? '<div class="dialog-note">This copy contains Azkript-specific data. It can include private notes and media, and other editors may discard it.</div>' : ""}
+        ${review ? `<h3>Round-trip checks in Azkript</h3><ul>${review.checked.map(item => `<li>${escapeHtml(item.label)} · ${item.retained ? "Retained" : "Different"}</li>`).join("")}</ul>` : ""}
         <details class="safety-details"><summary>Document identity and source details</summary>
-          <dl class="safety-facts"><dt>Document ID</dt><dd>${escapeHtml(documentSession.doc.documentId || "")}</dd>
-          <dt>Source fingerprint</dt><dd>${escapeHtml(documentSession.doc.sourceFingerprint || "New document")}</dd></dl></details>`,
+          <dl class="safety-facts"><dt>Document ID</dt><dd>${escapeHtml(doc.documentId || "")}</dd>
+          <dt>Source fingerprint</dt><dd>${escapeHtml(doc.sourceFingerprint || "New document")}</dd></dl></details>`,
       actions: [
         { label: "Edit native metadata", onClick: openNativeMetadataEditor },
-        { label: "Save a copy", onClick: () => isDesktop ? saveDocument({ saveAs: true }) : exportFDX() },
+        ...(review ? [{ label: "Save a copy", onClick: () => {
+          if (isDesktop) return saveDocument({ saveAs: true, reviewedOutput: { contents: review.contents, generation, version } });
+          if (generation !== documentSession.generation || version !== documentSession.editVersion) return openCompatibilityInspector();
+          return saveTextFile(review.contents, ribbonActions.ribbonFileName("fdx"), "application/xml;charset=utf-8");
+        } }] : []),
         { label: "Close", kind: "primary" },
       ],
     });

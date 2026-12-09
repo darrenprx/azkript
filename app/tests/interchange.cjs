@@ -127,6 +127,23 @@ async function walk(folder) {
       const reordered = FDX.parse(FDX.serialize(idless));
       checks.idlessParagraphLinksFollowReorderedText = reordered.paragraphs[0].id === ids[1] && reordered.paragraphs[0].html === 'Second' &&
         reordered.workspaceNotes[0].paragraphId === reordered.paragraphs[0].id;
+      const untouched = FDXExchange.reviewOutput(FDX.parse(xml));
+      checks.outgoingRetainsUnchangedFixture = untouched.checked.every(item => item.retained) && untouched.opaque.length === 0 && untouched.hasAzkriptData;
+      checks.outgoingSurfacesExistingBrokenReference = untouched.issues.some(issue => issue.code === 'native-reference');
+      const replacement = FDX.parse(xml);
+      replacement.paragraphs[1].html = 'Replace the original text run.';
+      const reviewed = FDXExchange.reviewOutput(replacement);
+      checks.outgoingReportsOpaqueRunLoss = !reviewed.contents.includes('future:Flag=') && reviewed.opaque.some(item => item.code === 'opaque-xml-changed' && item.message.includes('future:Flag'));
+      const repeat = FDXExchange.reviewOutput(replacement, reviewed.contents, { xml: reviewed.contents, paragraphBindings: replacement.paragraphs.map(p => p.id) });
+      checks.reviewedCopyBecomesTheNextOpaqueBaseline = repeat.opaque.length === 0;
+      const mutated = read(untouched.contents);
+      mutated.querySelector('FutureVendorSection').remove();
+      checks.outgoingDetectsOpaqueSectionRemoval = FDXExchange.reviewOutput(FDX.parse(xml), serial(mutated)).opaque.some(item => item.message.includes('FutureVendorSection'));
+      const noIds = FDX.parse('<FinalDraft><Content><Paragraph Type="Action"><Text Unmapped="keep">Text</Text></Paragraph></Content></FinalDraft>');
+      checks.outgoingRetainsIdlessOpaqueData = FDXExchange.reviewOutput(noIds).opaque.length === 0;
+      checks.outgoingDetectsDuplicateId = FDX.exchangeStructure('<FinalDraft><Content><Paragraph id="same"/><Paragraph id="same"/></Content></FinalDraft>').issues.some(item => item.code === 'duplicate-paragraph-id');
+      try { FDXExchange.reviewOutput(doc, '<FinalDraft>'); checks.malformedOutgoingRejected = false; }
+      catch (error) { checks.malformedOutgoingRejected = /Invalid FDX XML/.test(error.message); }
       return { checks, compatibility: FDX.compatibility(doc), output };
     }, fixture);
     assert.deepEqual(Object.entries(result.checks).filter(([, ok]) => !ok), []);
