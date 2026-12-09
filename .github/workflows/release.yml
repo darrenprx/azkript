@@ -68,6 +68,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:production
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:interchange
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:story
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:polish
@@ -81,6 +83,8 @@ jobs:
           AZKRIPT_TEST_EXECUTABLE: ${{ github.workspace }}\dist\win-unpacked\Azkript.exe
         run: |
           npm run test:desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node app/tests/compatibility-copy-electron.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node desktop/tests/security-electron.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

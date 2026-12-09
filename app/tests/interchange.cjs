@@ -144,11 +144,51 @@ async function walk(folder) {
       checks.outgoingDetectsDuplicateId = FDX.exchangeStructure('<FinalDraft><Content><Paragraph id="same"/><Paragraph id="same"/></Content></FinalDraft>').issues.some(item => item.code === 'duplicate-paragraph-id');
       try { FDXExchange.reviewOutput(doc, '<FinalDraft>'); checks.malformedOutgoingRejected = false; }
       catch (error) { checks.malformedOutgoingRejected = /Invalid FDX XML/.test(error.message); }
+      const screenplay = (...blocks) => `<FinalDraft><Content>${blocks.join('')}</Content></FinalDraft>`;
+      const scene = (heading, body, id = '') => `<Paragraph Type="Scene Heading"${id ? ` id="${id}"` : ''}><Text>${heading}</Text></Paragraph><Paragraph Type="Action"><Text>${body}</Text></Paragraph>`;
+      const one = scene('INT. LAB - NIGHT', 'A blue signal.'), two = scene('EXT. ROAD - DAY', 'A busy road.');
+      const whitespaceOnly = FDXExchange.compareFiles(screenplay(one, two), screenplay(one, two).replaceAll('><', '>\n<'));
+      checks.compareIgnoresIdlessXmlFormatting = !whitespaceOnly.events.length && !whitespaceOnly.metadataChanged.length;
+      const reorder = FDXExchange.compareFiles(screenplay(one, two), screenplay(two, one));
+      checks.compareFindsIdlessSceneOrder = reorder.counts.changed === 2 && reorder.events.every(event => event.changes.includes('Order') && event.match === 'Exact scene content');
+      const withIds = screenplay(scene('INT. LAB - NIGHT', 'A blue signal.', '100'), scene('EXT. ROAD - DAY', 'A busy road.', '200'));
+      const rewritten = screenplay(scene('EXT. ROAD - DAY', 'A busy road.', '300'), scene('INT. LAB - NIGHT', 'A blue signal.', '400'));
+      const idRewrite = FDXExchange.compareFiles(withIds, rewritten);
+      checks.compareFindsMovedScenesAfterIdRewrite = idRewrite.events.length === 2 && idRewrite.events.every(event => event.kind === 'changed' && event.changes.includes('Order'));
+      const replaced = FDXExchange.compareFiles(screenplay(one, two), screenplay(one, scene('INT. NEW - DAY', 'New scene.')));
+      checks.compareDistinguishesSceneReplacement = replaced.counts.added === 1 && replaced.counts.removed === 1 && replaced.counts.changed === 0;
+      const repeated = FDXExchange.compareFiles(screenplay(one, scene('INT. LAB - NIGHT', 'A radio.')),
+        screenplay(scene('INT. LAB - NIGHT', 'A red signal.'), scene('INT. LAB - NIGHT', 'A speaker.')));
+      checks.compareLeavesDuplicateHeadingsUncertain = repeated.counts.ambiguous === 1 && !repeated.counts.added && !repeated.counts.removed;
+      const nativeChange = read(xml);
+      nativeChange.querySelector('SceneProperties').setAttribute('Omit', 'Yes');
+      nativeChange.documentElement.querySelector(':scope > Content > Paragraph > Text').setAttribute('Style', 'Bold');
+      nativeChange.documentElement.querySelector(':scope > Content > Paragraph > Text').setAttribute('RevisionID', '13');
+      nativeChange.querySelector('FutureVendorSection').remove();
+      const comparison = FDXExchange.compareFiles(xml, serial(nativeChange));
+      checks.compareClassifiesChangeTypes = ['Omitted','Formatting','Revision marks'].every(label => comparison.events[0]?.changes.includes(label)) && comparison.metadataChanged.includes('Unmodeled FDX data');
+      checks.compareIsDeterministic = JSON.stringify(comparison) === JSON.stringify(FDXExchange.compareFiles(xml, serial(nativeChange)));
       return { checks, compatibility: FDX.compatibility(doc), output };
     }, fixture);
     assert.deepEqual(Object.entries(result.checks).filter(([, ok]) => !ok), []);
     assert.equal(result.compatibility.mode, 'preserve-source');
     assert.equal(result.compatibility.vendorVerified, false);
+    if (await page.locator('#startCenter').evaluate(el => el.open)) await page.locator('#startContinue').click();
+    await page.locator('[data-ribbon-tab="file"]').click();
+    const currentDraft = () => page.locator('.para').allTextContents();
+    const live = await currentDraft();
+    await page.locator('.ribbon-tab-panel:not([hidden]) [data-ribbon-command="file-compatibility"]').click();
+    await page.getByRole('button', { name: 'Compare FDX files', exact: true }).click();
+    await page.getByLabel('Earlier FDX').setInputFiles({ name: 'earlier.fdx', mimeType: 'application/xml', buffer: Buffer.from(fixture) });
+    await page.getByLabel('Later FDX').setInputFiles({ name: 'later.fdx', mimeType: 'application/xml', buffer: Buffer.from('<FinalDraft>') });
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#fdxCompareStatus').textContent.includes('Invalid FDX XML'));
+    await page.getByLabel('Later FDX').setInputFiles({ name: 'later.fdx', mimeType: 'application/xml', buffer: Buffer.from(fixture.replace('INT. LAB - NIGHT', 'INT. LAB - DAWN')) });
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#fdxCompareStatus').textContent.includes('1 changed'));
+    assert.deepEqual(await currentDraft(), live, 'comparison does not replace or edit the active screenplay');
+    assert.match(await page.locator('#fdxCompareResults').innerText(), /INT\. LAB - DAWN/);
+    console.log('PASS: read-only two-file comparison through Compatibility Review');
     const templateFolder = process.env.FDX_TEMPLATE_DIR || 'C:/Program Files (x86)/Final Draft 13/Templates';
     const templates = await walk(templateFolder).catch(error => {
       if (error.code === 'ENOENT' && !process.env.FDX_TEMPLATE_DIR) return [];

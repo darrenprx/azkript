@@ -122,6 +122,19 @@ Other editors may discard AzkriptData and its embedded media.
 
 ## Compatibility and limits
 
+Choose **File → Compatibility** to review the FDX Azkript would write for the
+current draft. Azkript reopens the outgoing copy to check screenplay text,
+formatting, revision marks, and scene numbers. The review flags changes to
+unmodeled XML and identifies when the copy contains Azkript-only data. Choose
+**Save a copy** to write the reviewed version to a different file. An edit that
+changes unmodeled XML can also prompt this review during a normal save.
+
+Choose **Compare FDX files** in the review, then select the earlier and later
+files. The report groups screenplay changes by scene and lists document-level
+metadata changes. It matches using available paragraph IDs, exact scene content,
+or unique scene headings. Repeated headings with insufficient evidence are shown
+as uncertain matches. Both files and the current draft stay intact.
+
 FDX/FDXT compatibility and pagination are implemented independently. Exact
 page/line parity with other editors is not guaranteed. Some native metadata can
 be preserved or edited without reproducing every originating-editor feature.

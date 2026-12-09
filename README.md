@@ -32,6 +32,9 @@ Azkript-specific notes, planning data and embedded media live in an `AzkriptData
 extension inside the file; other editors may discard that material. Keep an
 original copy when moving a draft between applications.
 
+Use **File → Compatibility** to inspect the outgoing FDX and check two drafts
+for screenplay or metadata changes before sharing them.
+
 ## Get Azkript
 
 Find published builds on the [Windows releases page](https://github.com/darrenprx/azkript/releases).

@@ -43,7 +43,7 @@
       })];
   }
 
-  function opaqueRecords(structure, bindings) {
+  function opaqueRecords(structure, bindings, groupParagraphs = false) {
     const paragraphs = new Map(structure.paragraphs.map((node, index) => [node, {
       id: model.toUuid(node.getAttribute('id') || bindings?.[index] || `paragraph:${index}`),
       label: `Paragraph ${index + 1}`,
@@ -52,7 +52,7 @@
     function visit(node, path, label) {
       if (node.localName === 'AzkriptData' || node.localName === 'StudioData') return;
       const paragraph = paragraphs.get(node);
-      const here = paragraph ? `paragraph/${paragraph.id}` : `${path}/${node.localName}`;
+      const here = paragraph ? (groupParagraphs ? 'paragraph' : `paragraph/${paragraph.id}`) : `${path}/${node.localName}`;
       const where = paragraph?.label || label || node.nodeName;
       const known = !node.namespaceURI && understood.get(node.localName);
       if (!known) {
@@ -85,7 +85,7 @@
     return [...losses.values()];
   }
 
-  function paragraphFormat(paragraph) {
+  function paragraphFormat(paragraph, lengths = true) {
     const runs = [];
     for (const run of FDX.htmlToRuns(paragraph.html)) {
       const attrs = run.attrs || {};
@@ -94,7 +94,8 @@
       if (previous && same(previous.format, format)) previous.length += run.text.length;
       else runs.push({ format, length: run.text.length });
     }
-    return [...formatFields.map(name => paragraph[name] ?? null), paragraph.dualSide ?? null, runs];
+    return [...formatFields.map(name => paragraph[name] ?? null), paragraph.dualSide ?? null,
+      lengths ? runs : runs.map(run => run.format)];
   }
 
   function revisionFields(doc) {
@@ -102,19 +103,19 @@
     return [enabled, current, history.map(entry => [entry.id, entry.name, entry.hex, entry.pageColor])];
   }
 
-  function paragraphRevision(paragraph) {
+  function paragraphRevision(paragraph, lengths = true) {
     const runs = [];
     for (const run of FDX.htmlToRuns(paragraph.html)) {
       const revision = Number(run.attrs?.RevisionID ?? paragraph.revision) || 0;
       if (runs.at(-1)?.revision === revision) runs.at(-1).length += run.text.length;
       else runs.push({ revision, length: run.text.length });
     }
-    return [paragraph.revision, runs];
+    return [paragraph.revision, lengths ? runs : runs.map(run => run.revision)];
   }
 
   function reviewOutput(doc, contents = FDX.serialize(doc), previous = doc.sourceFDX) {
     const outgoing = FDX.exchangeStructure(contents);
-    const reopened = FDX.parse(contents, outgoing.root);
+    const reopened = outgoing.readDocument();
     const fields = [
       ['Screenplay content', (a, b) => a.type === b.type && model.paragraphText(a) === model.paragraphText(b)],
       ['Paragraph and inline formatting', (a, b) => same(paragraphFormat(a), paragraphFormat(b))],
@@ -128,5 +129,149 @@
       hasAzkriptData: reopened.meta.azkriptData };
   }
 
-  root.FDXExchange = { reviewOutput, opaqueLosses };
+  function sortedJson(value) {
+    if (Array.isArray(value)) return value.map(sortedJson);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortedJson(value[key])]));
+  }
+
+  function appData(root) {
+    const node = Array.from(root.children).find(child => ['azkriptdata', 'studiodata'].includes(child.localName.toLowerCase()));
+    if (!node) return null;
+    try {
+      const payload = JSON.parse(node.textContent);
+      if (!payload || typeof payload !== 'object') return payload;
+      const { documentId, sourceFingerprint, nativeSignatures, ...content } = payload;
+      return sortedJson(content);
+    } catch { return node.textContent; }
+  }
+
+  function readComparison(contents) {
+    const structure = FDX.exchangeStructure(contents);
+    const doc = structure.readDocument();
+    const paragraphs = doc.paragraphs.map((paragraph, index) => ({
+      paragraph, id: structure.paragraphs[index]?.getAttribute('id'),
+      body: [paragraph.type, model.paragraphText(paragraph)],
+    }));
+    const scenes = [];
+    for (const row of paragraphs) {
+      if (row.paragraph.type === 'Scene Heading' || !scenes.length) {
+        const heading = row.paragraph.type === 'Scene Heading';
+        const label = heading ? row.body[1].trim() || 'Untitled scene' : 'Opening paragraphs';
+        scenes.push({ label, id: heading ? row.id : null, opening: !heading,
+          number: row.paragraph.scene?.number || '', omitted: Boolean(row.paragraph.scene?.omit), rows: [] });
+      }
+      scenes.at(-1).rows.push(row);
+    }
+    for (const scene of scenes) {
+      scene.heading = scene.opening ? null : scene.label.toLowerCase().replace(/\s+/g, ' ');
+      scene.body = scene.rows.map(row => row.body);
+    }
+    const nativeProduction = new Set(['Cast', 'Actors', 'CastList', 'TagData', 'LockedPages', 'ListItems', 'DisplayBoards', 'Watermarking']);
+    return { scenes, issues: structure.issues, metadata: {
+      'Title and title page': [doc.title, doc.author, sortedJson(doc.titlePage)],
+      'Page settings and elements': [sortedJson(doc.page), sortedJson(doc.elements), sortedJson(doc.headerFooter)],
+      'Revision sets': revisionFields(doc),
+      'Native production XML': Array.from(structure.root.children).filter(node => nativeProduction.has(node.localName))
+        .map(node => JSON.stringify(canonical(node))).sort(),
+      'Unmodeled FDX data': opaqueRecords(structure, undefined, true).map(record => record.key).sort(),
+      'Azkript-specific data': appData(structure.root),
+    } };
+  }
+
+  function matchUnique(before, after, rules) {
+    const matches = new Map(), used = new Set();
+    function unique(rows, matched, keyFor) {
+      const keys = new Map();
+      rows.forEach((row, index) => {
+        if (matched.has(index)) return;
+        const key = keyFor(row);
+        if (key) keys.set(key, keys.has(key) ? null : index);
+      });
+      return keys;
+    }
+    for (const [rule, keyFor] of rules) {
+      const oldKeys = unique(before, used, keyFor), newKeys = unique(after, matches, keyFor);
+      for (const [key, next] of newKeys) {
+        const previous = oldKeys.get(key);
+        if (next == null || previous == null) continue;
+        matches.set(next, { previous, rule });
+        used.add(previous);
+      }
+    }
+    return { matches, used };
+  }
+
+  function changedScene(before, after, orderChanged) {
+    const changes = [];
+    const contentChanged = !same(before.body, after.body);
+    const pairs = contentChanged ? matchUnique(before.rows, after.rows, [
+      ['ID', row => row.id], ['Text', row => JSON.stringify(row.body)],
+    ]).matches : new Map(after.rows.map((_, index) => [index, { previous: index }]));
+    const differs = check => Array.from(pairs).some(([index, { previous }]) => {
+      const old = before.rows[previous], next = after.rows[index];
+      const sameText = old.body[1] === next.body[1];
+      return !same(check(old.paragraph, sameText), check(next.paragraph, sameText));
+    });
+    if (orderChanged) changes.push('Order');
+    if (contentChanged) changes.push('Screenplay text or element type');
+    if (differs(paragraphFormat)) changes.push('Formatting');
+    if (differs(paragraphRevision)) changes.push('Revision marks');
+    if (before.number !== after.number) changes.push('Scene number');
+    if (before.omitted !== after.omitted) changes.push(after.omitted ? 'Omitted' : 'Restored');
+    const firstChange = contentChanged ? before.body.findIndex((row, index) => !same(row, after.body[index])) : -1;
+    const start = firstChange < 0 ? before.body.length : firstChange;
+    return { changes, ...(contentChanged ? { beforeText: excerpt(before, start), afterText: excerpt(after, start) } : {}) };
+  }
+
+  function excerpt(scene, start = 0) {
+    return scene.body.slice(start, start + 4).map(([type, text]) => `${type}: ${text.slice(0, 240)}`).join('\n');
+  }
+
+  function compareFiles(beforeContents, afterContents) {
+    const before = readComparison(beforeContents), after = readComparison(afterContents);
+    const old = before.scenes, next = after.scenes;
+    const metadataChanged = Object.keys(before.metadata).filter(section => !same(before.metadata[section], after.metadata[section]));
+    const result = { metadataChanged, beforeIssues: before.issues, afterIssues: after.issues,
+      counts: { changed: 0, added: 0, removed: 0, ambiguous: 0 }, events: [] };
+    const append = (kind, event) => {
+      result.counts[kind]++;
+      if (result.events.length < 100) result.events.push({ kind, ...event });
+    };
+    const sceneSignature = scene => [scene.body, scene.number, scene.omitted,
+      scene.rows.map(row => [paragraphFormat(row.paragraph), paragraphRevision(row.paragraph)])];
+    const oldIDs = new Set(old.map(scene => scene.id).filter(Boolean)), newIDs = new Set(next.map(scene => scene.id).filter(Boolean));
+    const sharedIDs = (scenes, ids) => scenes.map(scene => scene.id).filter(id => ids.has(id));
+    if (old.length === next.length && same(sharedIDs(old, newIDs), sharedIDs(next, oldIDs)) &&
+        old.every((scene, index) => same(sceneSignature(scene), sceneSignature(next[index])))) return result;
+
+    const { matches, used } = matchUnique(old, next, [
+      ['Opening paragraphs', scene => scene.opening ? 'opening' : null],
+      ['Paragraph ID', scene => scene.id],
+      ['Exact scene content', scene => scene.opening || !scene.heading ? null : JSON.stringify(scene.body)],
+      ['Unique heading', scene => scene.heading],
+    ]);
+    const remainingOld = new Set(old.filter((_, index) => !used.has(index)).map(scene => scene.heading).filter(Boolean));
+    const ambiguous = new Map();
+    const oldRanks = new Map([...used].sort((a, b) => a - b).map((index, rank) => [index, rank]));
+    let rank = 0;
+    next.forEach((scene, index) => {
+      const match = matches.get(index);
+      if (!match) {
+        if (remainingOld.has(scene.heading)) ambiguous.set(scene.heading, scene.label);
+        else append('added', { label: scene.label, afterText: excerpt(scene) });
+        return;
+      }
+      const previous = old[match.previous];
+      const delta = changedScene(previous, scene, oldRanks.get(match.previous) !== rank++);
+      if (delta.changes.length) append('changed', { label: scene.label, match: match.rule, ...delta });
+    });
+    old.forEach((scene, index) => {
+      if (!used.has(index) && !ambiguous.has(scene.heading)) append('removed', { label: scene.label, beforeText: excerpt(scene) });
+    });
+    for (const label of ambiguous.values()) append('ambiguous', { label });
+    return result;
+  }
+
+  root.FDXExchange = { reviewOutput, opaqueLosses, compareFiles };
 })(window);

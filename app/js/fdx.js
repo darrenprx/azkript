@@ -552,7 +552,11 @@
     return root;
   }
 
-  function parse(xmlText, root = parseRoot(xmlText)) {
+  function parse(xmlText) {
+    return parseDocument(xmlText, parseRoot(xmlText));
+  }
+
+  function parseDocument(xmlText, root) {
     const warnings = [];
     const studio = parseAzkriptData(root);
     const paragraphs = [];
@@ -1441,7 +1445,7 @@
     if (!paragraphs.length) issues.push({ code: "empty-screenplay", message: "The file contains no screenplay paragraphs." });
     if (directChildren(root, "content").length > 1) issues.push({ code: "duplicate-content", message: "The file contains more than one screenplay Content section." });
     issues.push(...metadataErrors(root).map(message => ({ code: "native-reference", message })));
-    return { root, paragraphs, issues };
+    return { root, paragraphs, issues, readDocument: () => parseDocument(xmlText, root) };
   }
 
   function ensureNativeSection(root, name) {

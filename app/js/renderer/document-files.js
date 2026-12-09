@@ -838,7 +838,7 @@ window.AzkriptRenderer.fileActions = function ({
       const contents = reviewedOutput?.contents ?? FDX.serialize(savedDoc);
       const checkSource = !documentSession.hasSafetyCopy && savedDoc.sourceFDX && documentSession.filePath;
       const previous = lastWrittenFDX || savedDoc.sourceFDX;
-      const opaque = documentSession.filePath && previous && !reviewedOutput ? FDXExchange.opaqueLosses(savedDoc, contents, previous) : [];
+      const opaque = previous && !reviewedOutput ? FDXExchange.opaqueLosses(savedDoc, contents, previous) : [];
       if (opaque.length) {
         if (forClose) desktop.cancelClose();
         if (!silent) openCompatibilityInspector(contents);
@@ -930,6 +930,8 @@ window.AzkriptRenderer.fileActions = function ({
   async function exportFDX() {
     try {
       const xml = FDX.serialize(documentSession.doc);
+      const previous = lastWrittenFDX || documentSession.doc.sourceFDX;
+      if (previous && FDXExchange.opaqueLosses(documentSession.doc, xml, previous).length) return openCompatibilityInspector(xml);
       await saveTextFile(xml, ribbonActions.ribbonFileName("fdx"), "application/xml;charset=utf-8");
     } catch (error) {
       modalActions.toast("Export failed", error.message || "Could not serialize the document.", "error");
@@ -1064,6 +1066,7 @@ window.AzkriptRenderer.fileActions = function ({
           <dt>Source fingerprint</dt><dd>${escapeHtml(doc.sourceFingerprint || "New document")}</dd></dl></details>`,
       actions: [
         { label: "Edit native metadata", onClick: openNativeMetadataEditor },
+        { label: "Compare FDX files", onClick: openFDXComparison },
         ...(review ? [{ label: "Save a copy", onClick: () => {
           if (isDesktop) return saveDocument({ saveAs: true, reviewedOutput: { contents: review.contents, generation, version } });
           if (generation !== documentSession.generation || version !== documentSession.editVersion) return openCompatibilityInspector();
@@ -1072,6 +1075,51 @@ window.AzkriptRenderer.fileActions = function ({
         { label: "Close", kind: "primary" },
       ],
     });
+  }
+  function openFDXComparison() {
+    modalActions.openDialog({ eyebrow: "FDX exchange", title: "Compare FDX files", wide: true,
+      body: `<label class="field"><span>Earlier FDX</span><input class="input" id="fdxEarlier" type="file" accept=".fdx"></label>
+        <label class="field"><span>Later FDX</span><input class="input" id="fdxLater" type="file" accept=".fdx"></label>
+        <p id="fdxCompareStatus" role="status"></p><div id="fdxCompareResults"></div>`,
+      actions: [{ label: "Back", onClick: openCompatibilityInspector }, { label: "Compare", kind: "primary", keepOpen: true, onClick: runComparison }],
+    });
+    const inputs = [$("#fdxEarlier"), $("#fdxLater")];
+    const status = $("#fdxCompareStatus"), results = $("#fdxCompareResults");
+    for (const input of inputs) input.addEventListener("change", () => {
+      status.textContent = "";
+      results.replaceChildren();
+    });
+    async function runComparison() {
+      const files = inputs.map(input => input.files[0]);
+      if (files.some(file => !file)) {
+        status.textContent = "Choose the earlier and later FDX files.";
+        return;
+      }
+      const generation = modalActions.getDialogGeneration();
+      const stillCurrent = () => els.dialog.open && modalActions.getDialogGeneration() === generation && inputs.every((input, index) => input.files[0] === files[index]);
+      status.textContent = "Reading drafts…";
+      results.replaceChildren();
+      try {
+        const [before, after] = await Promise.all(files.map(readBrowserFdx));
+        if (!stillCurrent()) return;
+        const report = FDXExchange.compareFiles(before, after);
+        const { changed, added, removed, ambiguous } = report.counts;
+        const total = changed + added + removed + ambiguous;
+        status.textContent = total ? `${changed} changed · ${added} added · ${removed} removed · ${ambiguous} uncertain matches` : "No screenplay changes found.";
+        const descriptions = { changed: "Changed", added: "Added", removed: "Removed", ambiguous: "Uncertain match" };
+        const issueMarkup = (label, issues) => !issues.length ? "" : `<details class="safety-details"><summary>${label} (${issues.length})</summary><ul>${issues.slice(0, 20).map(issue => `<li>${escapeHtml(issue.message)}</li>`).join("")}</ul></details>`;
+        const excerpt = (label, text) => text === undefined ? "" : `<p>${label}</p><pre>${escapeHtml(text || "No paragraphs in this excerpt.")}</pre>`;
+        results.innerHTML = `${report.metadataChanged.length ? `<p>Document fields changed</p><ul>${report.metadataChanged.map(label => `<li>${escapeHtml(label)}</li>`).join("")}</ul>` : ""}
+          ${issueMarkup("Earlier file findings", report.beforeIssues)}${issueMarkup("Later file findings", report.afterIssues)}
+          ${report.events.map(event => `<details class="safety-details"><summary>${descriptions[event.kind]} · ${escapeHtml(event.label)}</summary>
+            ${event.match ? `<p>Matched by ${escapeHtml(event.match.toLowerCase())} · ${escapeHtml(event.changes.join(", "))}</p>` : ""}
+            ${event.kind === "ambiguous" ? "<p>Multiple scenes share this heading. Their identities could not be matched reliably.</p>" : ""}
+            <div class="text-diff">${excerpt("Earlier excerpt", event.beforeText)}${excerpt("Later excerpt", event.afterText)}</div></details>`).join("")}
+          ${total > report.events.length ? `<p>Showing ${report.events.length} of ${total} findings.</p>` : ""}`;
+      } catch (error) {
+        if (stillCurrent()) status.textContent = error.message || "The FDX files could not be compared.";
+      }
+    }
   }
   function openNativeMetadataEditor(selectedSection) {
     const version = documentSession.editVersion;

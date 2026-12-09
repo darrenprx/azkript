@@ -14,8 +14,8 @@ const { _electron } = require(path.join(root, 'node_modules/playwright-core'));
   delete env.ELECTRON_RUN_AS_NODE;
   let app;
   try {
-    app = await _electron.launch({ executablePath: path.join(root, 'node_modules/electron/dist/electron.exe'),
-      args: ['.', '--mute-audio', '--disable-renderer-backgrounding'], cwd: root, env });
+    app = await _electron.launch({ executablePath: process.env.AZKRIPT_TEST_EXECUTABLE || path.join(root, 'node_modules/electron/dist/electron.exe'),
+      args: [...(process.env.AZKRIPT_TEST_EXECUTABLE ? [] : ['.']), '--mute-audio', '--disable-renderer-backgrounding'], cwd: root, env });
     const page = await app.firstWindow(), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.waitForFunction(() => document.querySelector('#startCenter')?.open);
