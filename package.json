@@ -1,7 +1,7 @@
 {
   "name": "azkript",
   "productName": "Azkript",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "An independent, Fluent-designed screenplay studio for Windows.",
   "private": true,
   "main": "desktop/main.js",
