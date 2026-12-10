@@ -73,8 +73,10 @@ colors. Font substitution is reported as a warning.
 
 Fountain import shows inferred elements and warnings before replacing the
 draft. Its supported screenplay subset includes forced elements, scene numbers,
-parentheticals and dual dialogue. Emphasis remains literal; outline/boneyard
-content is omitted with preview warnings. Structured text preserves element
+parentheticals, dual dialogue, and explicit page breaks. A standalone line of
+three or more equals signs starts the next paragraph on a new page, and Fountain
+export writes those breaks as `===`. Emphasis remains literal, and the preview
+warns when it omits outline or boneyard content. Structured text preserves element
 types and paragraph text, including custom types, but carries no production
 metadata or rich formatting.
 
@@ -128,12 +130,15 @@ formatting, revision marks, and scene numbers. The review flags changes to
 unmodeled XML and identifies when the copy contains Azkript-only data. Choose
 **Save a copy** to write the reviewed version to a different file. An edit that
 changes unmodeled XML can also prompt this review during a normal save.
+If the review appears during **Export FDX**, **Export a copy** writes the
+reviewed bytes and leaves the open draft and its unsaved changes in place.
 
 Choose **Compare FDX files** in the review, then select the earlier and later
 files. The report groups screenplay changes by scene and lists document-level
-metadata changes. It matches using available paragraph IDs, exact scene content,
-or unique scene headings. Repeated headings with insufficient evidence are shown
-as uncertain matches. Both files and the current draft stay intact.
+metadata changes. Unique exact scene content takes priority over paragraph IDs,
+with unique scene headings as a fallback. Repeated headings with insufficient
+evidence are shown as uncertain matches. Both files and the current draft stay
+intact.
 
 FDX/FDXT compatibility and pagination are implemented independently. Exact
 page/line parity with other editors is not guaranteed. Some native metadata can

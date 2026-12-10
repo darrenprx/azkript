@@ -127,7 +127,15 @@
       if(p.type==='Action' && p.alignment==='center')return `>${safe}<`;
       return '!'+safe;
     });
-    return `Title: ${doc.title.replace(/\n/g,' ')}\nAuthor: ${doc.author.replace(/\n/g,' ')}\n\n`+rendered.map((line,i)=>((i&&['Dialogue','Parenthetical'].includes(doc.paragraphs[i].type)&&['Character','Dialogue','Parenthetical'].includes(doc.paragraphs[i-1].type))?'\n':i?'\n\n':'')+line).join('');
+    return `Title: ${doc.title.replace(/\n/g,' ')}\nAuthor: ${doc.author.replace(/\n/g,' ')}\n\n` + rendered.map((line, index) => {
+      const paragraph = doc.paragraphs[index];
+      const previous = doc.paragraphs[index - 1];
+      const continuesSpeech = ['Dialogue', 'Parenthetical'].includes(paragraph.type) &&
+        ['Character', 'Dialogue', 'Parenthetical'].includes(previous?.type);
+      const separator = continuesSpeech ? '\n' : '\n\n';
+      const breakMarker = paragraph.pageBreakBefore ? '===' + separator : '';
+      return (index ? separator : '') + breakMarker + line;
+    }).join('');
   }
   function stripFountainBoneyard(source, warnings) {
     const visible = [];
@@ -150,7 +158,17 @@
   function importText(source,format='fountain'){
     if(source.length>5e6)throw new Error('Text imports are limited to 5 MB.');
     const doc=M.blankDocument(),warnings=[];doc.paragraphs=[];doc.titlePage.enabled=false;
-    const add=(type,s)=>{if(!Object.hasOwn(M.ELEMENTS,type)){if(['__proto__','constructor','prototype'].includes(type)||type.length>100)throw new Error('Invalid element type.');doc.elements[type]={...M.ELEMENTS.Action,label:type};}const p=M.makeParagraph(type,s);p.html=p.html.replace(/\n/g,'<br>');doc.paragraphs.push(p);};
+    let pageBreak = false;
+    const add=(type,s)=>{
+      if(!Object.hasOwn(M.ELEMENTS,type)){if(['__proto__','constructor','prototype'].includes(type)||type.length>100)throw new Error('Invalid element type.');doc.elements[type]={...M.ELEMENTS.Action,label:type};}
+      const p=M.makeParagraph(type,s);
+      p.html=p.html.replace(/\n/g,'<br>');
+      if (pageBreak) {
+        p.pageBreakBefore = true;
+        pageBreak = false;
+      }
+      doc.paragraphs.push(p);
+    };
     if(format==='structured'){
       const lines=source.replace(/\r/g,'').split('\n');if(lines.shift()!=='# Azkript structured screenplay v1')throw new Error('Missing structured screenplay header.');
       for(const line of lines){if(!line)continue;const at=line.indexOf('\t');if(at<1)throw new Error('Invalid structured paragraph.');const value=JSON.parse(line.slice(at+1));if(typeof value!=='string')throw new Error('Paragraph text must be a string.');add(line.slice(0,at),value);}
@@ -167,16 +185,21 @@
           }else dialogue=false;
           continue;
         }
+        if (/^={3,}$/.test(s)) {
+          pageBreak = true;
+          continue;
+        }
         if(/^(#|=|\[\[)/.test(s)){warnings.push('Outline or note line omitted: '+s.slice(0,80));dialogue=false;previousCue=null;continue;}
         const unescape=v=>v.replace(/\\([\\*_\[\]])/g,'$1');let type;
-        const separated=!lines[i-1]?.trim()&&!lines[i+1]?.trim();
+        const startsBlock = !lines[i - 1]?.trim() || (pageBreak && !dialogue);
+        const separated = startsBlock && !lines[i + 1]?.trim();
         const centered=s.startsWith('>')&&s.endsWith('<');
         if(s[0]==='!'){type='Action';s=s.slice(1);dialogue=false;}
         else if(/^\.(?!\.)/.test(s)||/^(INT\.?\/EXT\.?|INT\.?|EXT\.?|EST\.?|I\/E)\s*\./i.test(s)){type='Scene Heading';if(s[0]==='.')s=s.slice(1);dialogue=false;}
         else if(centered){type='Action';s=s.slice(1,-1).trim();dialogue=false;}
         else if(s[0]==='>' || (separated && /^[A-Z0-9 ]+ TO:$/.test(lines[i]))){type='Transition';if(s[0]==='>')s=s.slice(1).trim();dialogue=false;}
         else if(s[0]==='~'){type='Lyrics';s=s.slice(1);dialogue=false;}
-        else if(s[0]==='@'||(/^[A-Z][A-Z0-9 .'’\-]{0,60}(?:\s*\([^)]*\))?(?:\s*\^)?$/.test(s)&&lines[i+1]?.trim()&&!lines[i-1]?.trim())){type='Character';if(s[0]==='@')s=s.slice(1);dialogue=true;}
+        else if(s[0]==='@'||(/^[A-Z][A-Z0-9 .'’\-]{0,60}(?:\s*\([^)]*\))?(?:\s*\^)?$/.test(s)&&lines[i+1]?.trim()&&startsBlock)){type='Character';if(s[0]==='@')s=s.slice(1);dialogue=true;}
         else if(dialogue&&/^\(.*\)$/.test(s))type='Parenthetical';
         else type=dialogue?'Dialogue':'Action';
         const dual=type==='Character'&&s.endsWith('^');
@@ -196,10 +219,13 @@
           Object.assign(p,{dualGroup:doc.paragraphs[previousCue].dualGroup,dualSide:1});
         }else if(!dialogue)previousCue=null;
       }
+      if (pageBreak) warnings.push('A trailing page break had no following paragraph.');
       warnings.push('Fountain emphasis is imported as literal text; review inferred elements before applying.');
     }
     if(!doc.paragraphs.length)throw new Error('No screenplay paragraphs were found.');
-    return {doc:M.normalizeDocument(doc),warnings:[...new Set(warnings)],elements:doc.paragraphs.map(p=>({type:p.type,text:text(p)}))};
+    return {doc:M.normalizeDocument(doc),warnings:[...new Set(warnings)],elements:doc.paragraphs.map(p=>({
+      type:p.type,text:text(p),...(p.pageBreakBefore ? { pageBreakBefore: true } : {}),
+    }))};
   }
   function readPlan(doc){
     const settings=doc.production?.read||{},rate=Math.max(60,Math.min(300,Number(settings.wordsPerMinute)||150)),items=[],scenes=[];

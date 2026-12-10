@@ -155,6 +155,14 @@ async function walk(folder) {
       const rewritten = screenplay(scene('EXT. ROAD - DAY', 'A busy road.', '300'), scene('INT. LAB - NIGHT', 'A blue signal.', '400'));
       const idRewrite = FDXExchange.compareFiles(withIds, rewritten);
       checks.compareFindsMovedScenesAfterIdRewrite = idRewrite.events.length === 2 && idRewrite.events.every(event => event.kind === 'changed' && event.changes.includes('Order'));
+      const reusedIds = screenplay(scene('EXT. ROAD - DAY', 'A busy road.', '100'), scene('INT. LAB - NIGHT', 'A blue signal.', '200'));
+      const idReuse = FDXExchange.compareFiles(withIds, reusedIds);
+      checks.comparePrefersExactScenesOverReusedIds = idReuse.events.length === 2 && idReuse.events.every(event =>
+        event.match === 'Exact scene content' && JSON.stringify(event.changes) === '["Order"]');
+      const renamed = screenplay(scene('INT. LAB - DAWN', 'A red signal.', '100'), scene('EXT. ROAD - DAY', 'A busy road.', '200'));
+      const stableId = FDXExchange.compareFiles(withIds, renamed);
+      checks.compareStillMatchesRewrittenScenesById = stableId.events.length === 1 && stableId.events[0].match === 'Paragraph ID' &&
+        stableId.events[0].changes.includes('Screenplay text or element type');
       const replaced = FDXExchange.compareFiles(screenplay(one, two), screenplay(one, scene('INT. NEW - DAY', 'New scene.')));
       checks.compareDistinguishesSceneReplacement = replaced.counts.added === 1 && replaced.counts.removed === 1 && replaced.counts.changed === 0;
       const repeated = FDXExchange.compareFiles(screenplay(one, scene('INT. LAB - NIGHT', 'A radio.')),

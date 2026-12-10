@@ -247,8 +247,10 @@
 
     const { matches, used } = matchUnique(old, next, [
       ['Opening paragraphs', scene => scene.opening ? 'opening' : null],
-      ['Paragraph ID', scene => scene.id],
+      // A re-export can reuse IDs for different scenes. Exact content anchors
+      // surviving scenes before IDs are used to match rewritten scenes.
       ['Exact scene content', scene => scene.opening || !scene.heading ? null : JSON.stringify(scene.body)],
+      ['Paragraph ID', scene => scene.id],
       ['Unique heading', scene => scene.heading],
     ]);
     const remainingOld = new Set(old.filter((_, index) => !used.has(index)).map(scene => scene.heading).filter(Boolean));

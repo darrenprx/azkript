@@ -931,7 +931,9 @@ window.AzkriptRenderer.fileActions = function ({
     try {
       const xml = FDX.serialize(documentSession.doc);
       const previous = lastWrittenFDX || documentSession.doc.sourceFDX;
-      if (previous && FDXExchange.opaqueLosses(documentSession.doc, xml, previous).length) return openCompatibilityInspector(xml);
+      if (previous && FDXExchange.opaqueLosses(documentSession.doc, xml, previous).length) {
+        return openCompatibilityInspector(xml, { exportCopy: true });
+      }
       await saveTextFile(xml, ribbonActions.ribbonFileName("fdx"), "application/xml;charset=utf-8");
     } catch (error) {
       modalActions.toast("Export failed", error.message || "Could not serialize the document.", "error");
@@ -1043,10 +1045,11 @@ window.AzkriptRenderer.fileActions = function ({
       }));
     } catch (error) { modalActions.toast("Version history unavailable", error.message, "error"); }
   }
-  function openCompatibilityInspector(contents) {
+  function openCompatibilityInspector(contents, { exportCopy = false } = {}) {
     const doc = documentSession.doc;
     const info = FDX.compatibility(doc);
     const generation = documentSession.generation, version = documentSession.editVersion;
+    const reopenReview = () => openCompatibilityInspector(undefined, { exportCopy });
     let review, problem;
     try { review = FDXExchange.reviewOutput(doc, typeof contents === "string" ? contents : undefined, lastWrittenFDX || doc.sourceFDX); }
     catch (error) { problem = error.message; }
@@ -1066,22 +1069,22 @@ window.AzkriptRenderer.fileActions = function ({
           <dt>Source fingerprint</dt><dd>${escapeHtml(doc.sourceFingerprint || "New document")}</dd></dl></details>`,
       actions: [
         { label: "Edit native metadata", onClick: openNativeMetadataEditor },
-        { label: "Compare FDX files", onClick: openFDXComparison },
-        ...(review ? [{ label: "Save a copy", onClick: () => {
-          if (isDesktop) return saveDocument({ saveAs: true, reviewedOutput: { contents: review.contents, generation, version } });
-          if (generation !== documentSession.generation || version !== documentSession.editVersion) return openCompatibilityInspector();
+        { label: "Compare FDX files", onClick: () => openFDXComparison(reopenReview) },
+        ...(review ? [{ label: exportCopy ? "Export a copy" : "Save a copy", onClick: () => {
+          if (generation !== documentSession.generation || version !== documentSession.editVersion) return reopenReview();
+          if (isDesktop && !exportCopy) return saveDocument({ saveAs: true, reviewedOutput: { contents: review.contents, generation, version } });
           return saveTextFile(review.contents, ribbonActions.ribbonFileName("fdx"), "application/xml;charset=utf-8");
         } }] : []),
         { label: "Close", kind: "primary" },
       ],
     });
   }
-  function openFDXComparison() {
+  function openFDXComparison(backToReview) {
     modalActions.openDialog({ eyebrow: "FDX exchange", title: "Compare FDX files", wide: true,
       body: `<label class="field"><span>Earlier FDX</span><input class="input" id="fdxEarlier" type="file" accept=".fdx"></label>
         <label class="field"><span>Later FDX</span><input class="input" id="fdxLater" type="file" accept=".fdx"></label>
         <p id="fdxCompareStatus" role="status"></p><div id="fdxCompareResults"></div>`,
-      actions: [{ label: "Back", onClick: openCompatibilityInspector }, { label: "Compare", kind: "primary", keepOpen: true, onClick: runComparison }],
+      actions: [{ label: "Back", onClick: backToReview }, { label: "Compare", kind: "primary", keepOpen: true, onClick: runComparison }],
     });
     const inputs = [$("#fdxEarlier"), $("#fdxLater")];
     const status = $("#fdxCompareStatus"), results = $("#fdxCompareResults");

@@ -8,6 +8,7 @@ const { _electron } = require(path.join(root, 'node_modules/playwright-core'));
 (async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'azkript-compat-copy-'));
   const original = path.join(temp, 'Production Draft.fdx'), copy = path.join(temp, 'Production Draft copy.fdx');
+  const exported = path.join(temp, 'Production Draft export.fdx');
   const contents = await fs.readFile(path.join(root, 'app/tests/fixtures/interchange-native.fdx'), 'utf8');
   await fs.writeFile(original, contents);
   const env = { ...process.env, AZKRIPT_USER_DATA: path.join(temp, 'profile'), AZKRIPT_TEST_BACKGROUND: '1' };
@@ -32,6 +33,24 @@ const { _electron } = require(path.join(root, 'node_modules/playwright-core'));
     await page.locator('[data-ribbon-tab="edit"]').click();
     await page.locator('.ribbon-tab-panel:not([hidden]) [data-ribbon-command="edit-delete"]').click();
     assert.equal(await page.locator('.para[data-type="Lyrics"]').count(), 0);
+    await app.evaluate(({ dialog }, exported) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: exported });
+    }, exported);
+    await page.locator('[data-ribbon-tab="file"]').click();
+    await page.locator('.ribbon-tab-panel:not([hidden]) [data-ribbon-command="file-export"]').click();
+    await page.getByRole('heading', { name: 'Compatibility review', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Compare FDX files', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Export a copy', exact: true }).click({ timeout: 5000 });
+    await page.getByText('File saved', { exact: true }).waitFor({ timeout: 5000 });
+    await page.locator('#appDialog').waitFor({ state: 'hidden' });
+    const exportedBytes = await fs.readFile(exported, 'utf8');
+    assert.doesNotMatch(exportedBytes, /future:Flag=/);
+    assert.equal(await page.locator('body').evaluate(body => body.classList.contains('is-dirty')), true);
+    assert.equal(await fs.readFile(original, 'utf8'), contents);
+    await app.evaluate(({ dialog }, original) => {
+      dialog.showSaveDialog = async () => { global.__copyPickerCount++; return { canceled: false, filePath: original }; };
+    }, original);
     await page.keyboard.press('Control+s');
     await page.waitForFunction(() => document.querySelector('#appDialog')?.open && document.querySelector('#dialogTitle')?.textContent === 'Compatibility review');
     assert.match(await page.locator('#dialogBody').innerText(), /future:Flag/);
@@ -54,8 +73,9 @@ const { _electron } = require(path.join(root, 'node_modules/playwright-core'));
     assert.equal(await app.evaluate(() => global.__copyPickerCount), 2, 'later saves stay in the chosen working copy');
     assert.equal(await fs.readFile(original, 'utf8'), contents);
     assert.match(await fs.readFile(copy, 'utf8'), /EDIT-AFTER-COPY/);
+    assert.equal(await fs.readFile(exported, 'utf8'), exportedBytes);
     assert.deepEqual(errors, []);
-    console.log('PASS: risky compatibility edits cannot overwrite the source and subsequent saves use the working copy');
+    console.log('PASS: reviewed export preserves the open draft, reviewed save protects the source, and subsequent saves use the working copy');
   } finally {
     if (app) { await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy())).catch(() => {}); await app.close().catch(() => {}); }
     await fs.rm(temp, { recursive: true, force: true }).catch(() => {});

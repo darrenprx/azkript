@@ -101,6 +101,25 @@ test('Fountain boneyards omit only complete comments and retain the surrounding 
   assert.ok(imported.warnings.includes('Boneyard text omitted.'));
   assert.ok(imported.warnings.some(warning => warning.includes('unclosed boneyard')));
 });
+test('Fountain carries explicit page breaks through preview, layout and export', () => {
+  const input = '!First page.\r\n\r\n====\r\n= Outline only\r\n\r\n.INT. ROOM - DAY\r\n\r\n@MARA\r\nFirst line.\r\n===\r\nSecond line.';
+  const { doc, elements, warnings } = T.importText(input);
+  assert.deepEqual(elements.map(p => [p.type, p.text, Boolean(p.pageBreakBefore)]), [
+    ['Action', 'First page.', false],
+    ['Scene Heading', 'INT. ROOM - DAY', true],
+    ['Character', 'MARA', false],
+    ['Dialogue', 'First line.', false],
+    ['Dialogue', 'Second line.', true],
+  ]);
+  assert.ok(warnings.includes('Outline or note line omitted: = Outline only'));
+  assert.deepEqual(P.layout(doc).pages.map(page => page.blocks[0].paragraph.id),
+    [doc.paragraphs[0].id, doc.paragraphs[1].id, doc.paragraphs[4].id]);
+  const exported = T.exportText(doc);
+  assert.match(exported, /First page\.\n\n===\n\n\.INT\. ROOM - DAY/);
+  assert.match(exported, /First line\.\n===\nSecond line\./);
+  assert.deepEqual(T.importText(exported).elements, elements);
+  assert.ok(T.importText('!Last page.\n\n===').warnings.some(warning => warning.includes('no following paragraph')));
+});
 test('31: scene timing, literal pronunciation and speaker profiles are deterministic and omit omitted scenes',()=>{
   const d=fixture();d.production.read={wordsPerMinute:120,pronunciations:{'Line':'Lynn','Lynn':'WRONG'},profiles:{MARA:{voice:'Test voice',rate:1.2,pitch:0.8}}};
   const r=T.readPlan(d);assert.equal(r.scenes.length,3);assert.match(r.items.find(i=>i.speaker==='MARA').text,/Lynn/);assert.doesNotMatch(r.items.find(i=>i.speaker==='MARA').text,/WRONG/);assert.equal(r.items.find(i=>i.speaker==='MARA').profile.voice,'Test voice');
