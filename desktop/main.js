@@ -323,14 +323,16 @@ function recoveryPath() {
  * returning user would silently lose recent documents, window placement,
  * crash recovery and Chromium-held document/prefs storage. */
 async function migrateLegacyProfile() {
-  /* A explicit profile override means the caller owns the folder; never mix a
+  /* An explicit profile override means the caller owns the folder; never mix a
    * migrated profile into a test or portable one. */
-  if (profileOverride) return false;
-  const result = await migrateProfile({
+  if (profileOverride) return;
+  const { preservedStores } = await migrateProfile({
     userDataDir: app.getPath("userData"),
     legacyDir: path.join(app.getPath("appData"), LEGACY_PROFILE_DIR_NAME),
-  }).catch(() => ({ migrated: false }));
-  return Boolean(result.migrated);
+  });
+  if (preservedStores?.length) {
+    console.warn("Legacy Chromium stores kept in the old profile because current stores already exist:", preservedStores.join(", "));
+  }
 }
 
 async function readRecovery() {
@@ -972,7 +974,7 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     app.setName(APP_NAME);
     if (process.platform === "win32") app.setAppUserModelId(APP_ID);
-    await migrateLegacyProfile();
+    await migrateLegacyProfile().catch(error => console.warn("Could not migrate the legacy profile:", error));
     userDataRoot = app.getPath("userData");
     loadRecent();
     nativeTheme.themeSource = "system";

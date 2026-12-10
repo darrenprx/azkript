@@ -119,18 +119,75 @@ test("is a no-op without a legacy profile, or when both paths are the same", asy
   }
 });
 
-test("skips entries that cannot be copied without failing the migration", async () => {
+test("retries an incomplete migration without overwriting the new profile", async () => {
   const temp = await makeTemp();
   try {
     const legacy = path.join(temp, "Final Draft Studio");
     const userData = path.join(temp, "Azkript");
+    const recovery = path.join(userData, "recovery");
+    const recent = path.join(userData, "recent.json");
+    const marker = path.join(userData, MARKER_NAME);
     await seedProfile(legacy);
-    /* A dangling junction/symlink or locked file must not abort the copy. */
-    await fsp.symlink(path.join(legacy, "does-not-exist"), path.join(legacy, "broken-link")).catch(() => {});
+    const oldMarker = process.platform === "win32" ? MARKER_NAME.toUpperCase() : MARKER_NAME;
+    await fsp.writeFile(path.join(legacy, oldMarker), "marker from a prior profile backup");
+    await fsp.mkdir(userData);
+    await fsp.writeFile(recovery, "blocks the recovery directory");
+
+    const failure = await migrateProfile({ userDataDir: userData, legacyDir: legacy }).catch(error => error);
+    assert.equal(fs.existsSync(marker), false, "an incomplete copy must leave the migration eligible for retry");
+    assert.ok(failure instanceof AggregateError);
+    assert.deepEqual(failure.errors.map(error => error.code), ["ERR_FS_CP_DIR_TO_NON_DIR"]);
+    assert.ok(fs.existsSync(recent));
+    assert.ok(fs.existsSync(path.join(userData, "window-state.json")), "copy entries after the failed one");
+    assert.equal(await fsp.readFile(recovery, "utf8"), "blocks the recovery directory");
+
+    await fsp.unlink(recovery);
+    await fsp.writeFile(recent, "newer recent files");
+    const retry = await migrateProfile({ userDataDir: userData, legacyDir: legacy });
+    assert.equal(retry.reason, "copied");
+    assert.equal(await fsp.readFile(path.join(recovery, "session.json"), "utf8"), '{"document":{}}');
+    assert.equal(await fsp.readFile(recent, "utf8"), "newer recent files");
+    assert.ok(fs.existsSync(path.join(legacy, "recovery", "session.json")));
+    assert.match(await fsp.readFile(marker, "utf8"), /^Migrated from /);
+  } finally {
+    await fsp.rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("preserves a junction or symlink already in the current profile", async () => {
+  const temp = await makeTemp();
+  try {
+    const legacy = path.join(temp, "Final Draft Studio");
+    const userData = path.join(temp, "Azkript");
+    const original = path.join(temp, "original");
+    const newer = path.join(temp, "newer");
+    for (const dir of [legacy, userData, original, newer]) await fsp.mkdir(dir);
+    await fsp.symlink(original, path.join(legacy, "redirect"), "junction");
+    await fsp.symlink(newer, path.join(userData, "redirect"), "junction");
+
+    await migrateProfile({ userDataDir: userData, legacyDir: legacy });
+    assert.equal(await fsp.readlink(path.join(userData, "redirect")), newer);
+  } finally {
+    await fsp.rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("keeps an existing Chromium storage directory intact", async () => {
+  const temp = await makeTemp();
+  try {
+    const legacy = path.join(temp, "Final Draft Studio");
+    const userData = path.join(temp, "Azkript");
+    const legacyStorage = path.join(legacy, "Local Storage");
+    const newStorage = path.join(userData, "Local Storage");
+    await seedProfile(legacy);
+    await fsp.mkdir(newStorage, { recursive: true });
+    await fsp.writeFile(path.join(newStorage, "CURRENT"), "new manifest");
 
     const result = await migrateProfile({ userDataDir: userData, legacyDir: legacy });
-    assert.equal(result.migrated, true);
-    assert.equal(fs.existsSync(path.join(userData, "recent.json")), true);
+    assert.deepEqual(result.preservedStores, ["Local Storage"]);
+    assert.deepEqual(await fsp.readdir(newStorage), ["CURRENT"]);
+    assert.equal(await fsp.readFile(path.join(newStorage, "CURRENT"), "utf8"), "new manifest");
+    assert.equal(await fsp.readFile(path.join(legacyStorage, "leveldb.log"), "utf8"), "document-bytes");
   } finally {
     await fsp.rm(temp, { recursive: true, force: true });
   }
