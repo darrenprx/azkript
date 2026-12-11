@@ -200,6 +200,13 @@ async function walk(folder) {
       const inherited = read(FDX.serialize(inheritedDoc)).querySelector('Content > Paragraph');
       checks.editingInheritingTextKeepsTheNativeParagraphRevision = inherited.getAttribute('RevisionID') === '13' &&
         !inherited.querySelector('Text').hasAttribute('RevisionID');
+      const samePass = FDX.parse(screenplay('<Paragraph Type="Action" RevisionID="11"><Text RevisionID="13">Marked.</Text><Text RevisionID="0"> Unmarked.</Text></Paragraph>'));
+      samePass.revision.current = 13;
+      samePass.paragraphs[0].html = samePass.paragraphs[0].html.replace('Unmarked.', 'Edited.');
+      FDModel.markRevision(samePass, samePass.paragraphs[0]);
+      const samePassOutput = read(FDX.serialize(samePass)).querySelector('Content > Paragraph');
+      checks.deliberateMarkInSameRevisionPassAppliesToWholeParagraph = samePassOutput.getAttribute('RevisionID') === '13' &&
+        [...samePassOutput.querySelectorAll('Text')].every(run => run.getAttribute('RevisionID') === '13');
       const numericFormat = screenplay('<Paragraph Type="Action" Spacing="1.0"><Text Size="12.00">Same formatting.</Text></Paragraph>');
       const reformattedNumbers = numericFormat.replace('Spacing="1.0"', 'Spacing="1"').replace('Size="12.00"', 'Size="12"');
       checks.vendorScreenplayComparisonNormalizesNumericFormatting = FDXExchange.compareScreenplay(FDX.parse(numericFormat), FDX.parse(reformattedNumbers))

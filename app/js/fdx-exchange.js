@@ -107,7 +107,7 @@
   function paragraphRevision(paragraph, lengths = true) {
     const runs = [];
     for (const run of FDX.htmlToRuns(paragraph.html)) {
-      const revision = Number(run.attrs?.RevisionID ?? paragraph.revision) || 0;
+      const revision = Number(paragraph.wholeParagraphRevision ? paragraph.revision : run.attrs?.RevisionID ?? paragraph.revision) || 0;
       if (runs.at(-1)?.revision === revision) runs.at(-1).length += run.text.length;
       else runs.push({ revision, length: run.text.length });
     }

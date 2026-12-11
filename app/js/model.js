@@ -832,6 +832,7 @@
                   ? Math.floor(Number(paragraph.revision))
                   : null,
             };
+            if (normalized.revision && paragraph.wholeParagraphRevision) normalized.wholeParagraphRevision = true;
             if (type === "Scene Heading") {
               normalized.scene = normalizeScene(paragraph.scene);
             }
@@ -1340,6 +1341,7 @@
       });
     }
     paragraph.revision = id;
+    paragraph.wholeParagraphRevision = true;
   }
 
   function validateDocument(doc) {

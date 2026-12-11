@@ -525,7 +525,7 @@
 
   function paragraphProjection(p) {
     const result = {};
-    for (const key of ["id", "type", "html", "revision", "scene", "note", "tags", "alignment", "spacing", "spaceBefore", "leading", "pageBreakBefore", "dualGroup", "dualSide"]) {
+    for (const key of ["id", "type", "html", "revision", "wholeParagraphRevision", "scene", "note", "tags", "alignment", "spacing", "spaceBefore", "leading", "pageBreakBefore", "dualGroup", "dualSide"]) {
       if (p[key] !== undefined) result[key] = p[key];
     }
     return result;
@@ -975,7 +975,7 @@
     // Imported paragraphs retain the original paragraph attribute. An unchanged
     // model revision is a summary of the source runs, not a new whole-paragraph mark.
     const writeParagraph = (paragraph, indent) => serializeParagraph(paragraph, indent, sceneByParagraph.get(paragraph.id),
-      sourceRevisions.get(paragraph.id) === paragraph.revision ? null : paragraph.revision);
+      paragraph.wholeParagraphRevision || sourceRevisions.get(paragraph.id) !== paragraph.revision ? paragraph.revision : null);
     const paragraphs = [];
     let index = 0;
     while (index < normalized.paragraphs.length) {
@@ -1173,7 +1173,7 @@
           if (model.type !== previous.type) updated.setAttribute("Type", model.type);
           for (const [field, name] of Object.entries(PARAGRAPH_FORMAT_ATTRS)) if (!sameValue(model[field], previous[field])) patchAttrs(updated, generatedParagraph, [name]);
           if (model.html !== previous.html) replaceKnownChildren(updated, generatedParagraph, ["Text", "DynamicLabel"]);
-          if (!sameValue(model.revision, previous.revision)) {
+          if (model.wholeParagraphRevision || !sameValue(model.revision, previous.revision)) {
             if (model.revision) updated.setAttribute("RevisionID", String(model.revision));
             else updated.removeAttribute("RevisionID");
             for (const run of directChildren(updated, "text")) run.setAttribute("RevisionID", String(model.revision || 0));
