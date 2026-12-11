@@ -10,6 +10,7 @@ function validateReferenceCase(entry, input, vendorSaved) {
   if (entry.inputSha256) assert.equal(sha256(input), entry.inputSha256.toLowerCase(), `${entry.name}: input hash differs from the observed reference`);
   if (entry.vendorSavedSha256) assert.equal(sha256(vendorSaved), entry.vendorSavedSha256.toLowerCase(), `${entry.name}: vendor save hash differs from the observed reference`);
   if (entry.requirePaginationMatch || entry.requireLineParity) {
+    assert.ok([entry.inputSha256, entry.vendorSavedSha256].every(hash => /^[a-f0-9]{64}$/i.test(hash)), 'pagination parity requires SHA-256 hashes for both observed files');
     assert.ok(Number.isInteger(entry.vendorPageCount) && entry.vendorPageCount > 0, 'pagination parity requires a positive, observed script page count');
     assert.ok(Array.isArray(entry.fonts) && entry.fonts.length && entry.fonts.every(font => typeof font === 'string' && font.trim()), 'pagination parity requires the pinned vendor font families');
     assert.ok(entry.observedAt && !Number.isNaN(Date.parse(entry.observedAt)), 'pagination parity requires the actual vendor observation date');
@@ -18,7 +19,11 @@ function validateReferenceCase(entry, input, vendorSaved) {
 }
 
 function assertReferenceResult(entry, result) {
-  assert.equal(result.bodyRetained, true, `${entry.name}: native body changed through vendor save`);
+  for (const [stage, issues] of [['Azkript export', result.inputIssues], ['vendor save', result.vendorSavedIssues]]) {
+    assert.equal(issues.length, 0, `${entry.name}: ${stage}: ${issues.map(issue => issue.message).join('; ')}`);
+  }
+  const changed = result.screenplayChecks.filter(check => !check.retained).map(check => check.label);
+  assert.ok(!changed.length, `${entry.name}: ${changed.join(', ')} changed through vendor save`);
   if (entry.requireIdentity) assert.equal(result.identityRetained, true, `${entry.name}: identity changed`);
   if (entry.requireAppState) assert.equal(result.appStateRetained, true, `${entry.name}: vendor removed app-only data`);
   if (entry.requireNativeMetadata) assert.deepEqual(result.nativeMetadataDifferences, [], `${entry.name}: native production metadata changed`);

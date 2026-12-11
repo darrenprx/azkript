@@ -31,6 +31,7 @@
   const formatFields = ['alignment', 'spacing', 'spaceBefore', 'leading', 'pageBreakBefore'];
   const runFormatFields = ['Font', 'Size', 'Color', 'Background'];
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const numericFormat = value => value != null && String(value).trim() && Number.isFinite(Number(value)) ? Number(value) : value;
 
   function canonical(node) {
     const text = node.children.length === 0;
@@ -89,12 +90,12 @@
     const runs = [];
     for (const run of FDX.htmlToRuns(paragraph.html)) {
       const attrs = run.attrs || {};
-      const format = [run.nodeType || '', run.style, ...runFormatFields.map(name => attrs[name] ?? '')];
+      const format = [run.nodeType || '', run.style, ...runFormatFields.map(name => name === 'Size' ? numericFormat(attrs[name] ?? '') : attrs[name] ?? '')];
       const previous = runs.at(-1);
       if (previous && same(previous.format, format)) previous.length += run.text.length;
       else runs.push({ format, length: run.text.length });
     }
-    return [...formatFields.map(name => paragraph[name] ?? null), paragraph.dualSide ?? null,
+    return [...formatFields.map(name => name === 'spacing' ? numericFormat(paragraph[name] ?? null) : paragraph[name] ?? null), paragraph.dualSide ?? null,
       lengths ? runs : runs.map(run => run.format)];
   }
 
@@ -113,18 +114,23 @@
     return [paragraph.revision, lengths ? runs : runs.map(run => run.revision)];
   }
 
-  function reviewOutput(doc, contents = FDX.serialize(doc), previous = doc.sourceFDX) {
-    const outgoing = FDX.exchangeStructure(contents);
-    const reopened = outgoing.readDocument();
+  function compareScreenplay(before, after) {
     const fields = [
       ['Screenplay content', (a, b) => a.type === b.type && model.paragraphText(a) === model.paragraphText(b)],
       ['Paragraph and inline formatting', (a, b) => same(paragraphFormat(a), paragraphFormat(b))],
       ['Paragraph revision marks', (a, b) => same(paragraphRevision(a), paragraphRevision(b))],
       ['Scene numbers and omissions', (a, b) => (a.scene?.number || '') === (b.scene?.number || '') && Boolean(a.scene?.omit) === Boolean(b.scene?.omit)],
     ];
-    const checked = fields.map(([label, check]) => ({ label, retained: doc.paragraphs.length === reopened.paragraphs.length &&
-      doc.paragraphs.every((paragraph, index) => check(paragraph, reopened.paragraphs[index])) }));
-    checked.push({ label: 'Revision sets', retained: same(revisionFields(doc), revisionFields(reopened)) });
+    const checked = fields.map(([label, check]) => ({ label, retained: before.paragraphs.length === after.paragraphs.length &&
+      before.paragraphs.every((paragraph, index) => check(paragraph, after.paragraphs[index])) }));
+    checked.push({ label: 'Revision sets', retained: same(revisionFields(before), revisionFields(after)) });
+    return checked;
+  }
+
+  function reviewOutput(doc, contents = FDX.serialize(doc), previous = doc.sourceFDX) {
+    const outgoing = FDX.exchangeStructure(contents);
+    const reopened = outgoing.readDocument();
+    const checked = compareScreenplay(doc, reopened);
     return { contents, checked, opaque: opaqueLosses(doc, contents, previous, outgoing), issues: outgoing.issues,
       hasAzkriptData: reopened.meta.azkriptData };
   }
@@ -275,5 +281,5 @@
     return result;
   }
 
-  root.FDXExchange = { reviewOutput, opaqueLosses, compareFiles };
+  root.FDXExchange = { reviewOutput, opaqueLosses, compareFiles, compareScreenplay };
 })(window);

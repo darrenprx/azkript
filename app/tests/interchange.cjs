@@ -176,6 +176,34 @@ async function walk(folder) {
       const comparison = FDXExchange.compareFiles(xml, serial(nativeChange));
       checks.compareClassifiesChangeTypes = ['Omitted','Formatting','Revision marks'].every(label => comparison.events[0]?.changes.includes(label)) && comparison.metadataChanged.includes('Unmodeled FDX data');
       checks.compareIsDeterministic = JSON.stringify(comparison) === JSON.stringify(FDXExchange.compareFiles(xml, serial(nativeChange)));
+      const reSaved = read(xml);
+      const lyric = reSaved.querySelector('Paragraph[Type="Lyrics"] > Text');
+      lyric.removeAttribute('Style');
+      lyric.removeAttribute('RevisionID');
+      reSaved.querySelector('Revisions > Revision').setAttribute('Name', 'Renamed pass');
+      const changedFields = FDXExchange.compareScreenplay(FDX.parse(xml), FDX.parse(serial(reSaved)))
+        .filter(check => !check.retained).map(check => check.label);
+      checks.vendorScreenplayComparisonFindsFormatAndRevisionsWithUnchangedText = JSON.stringify(changedFields) === JSON.stringify([
+        'Paragraph and inline formatting', 'Paragraph revision marks', 'Revision sets',
+      ]);
+      const nativeRunDoc = FDX.parse(screenplay('<Paragraph Type="Action"><Text RevisionID="13">Marked.</Text><Text> Unmarked.</Text></Paragraph>'));
+      nativeRunDoc.paragraphs[0].html = nativeRunDoc.paragraphs[0].html.replace('Unmarked.', 'Still unmarked.');
+      const savedRuns = [...read(FDX.serialize(nativeRunDoc)).querySelectorAll('Content > Paragraph > Text')];
+      checks.editingUnmarkedTextDoesNotExtendNativeRevision = savedRuns.length === 2 && savedRuns[0].getAttribute('RevisionID') === '13' &&
+        !savedRuns[1].hasAttribute('RevisionID') && savedRuns[1].textContent === ' Still unmarked.';
+      nativeRunDoc.paragraphs[0].revision = 14;
+      const reassigned = read(FDX.serialize(nativeRunDoc)).querySelector('Content > Paragraph');
+      checks.deliberateRevisionChangeAppliesToWholeParagraph = reassigned.getAttribute('RevisionID') === '14' &&
+        [...reassigned.querySelectorAll('Text')].every(run => run.getAttribute('RevisionID') === '14');
+      const inheritedDoc = FDX.parse(screenplay('<Paragraph Type="Action" RevisionID="13"><Text>Before.</Text></Paragraph>'));
+      inheritedDoc.paragraphs[0].html = 'After.';
+      const inherited = read(FDX.serialize(inheritedDoc)).querySelector('Content > Paragraph');
+      checks.editingInheritingTextKeepsTheNativeParagraphRevision = inherited.getAttribute('RevisionID') === '13' &&
+        !inherited.querySelector('Text').hasAttribute('RevisionID');
+      const numericFormat = screenplay('<Paragraph Type="Action" Spacing="1.0"><Text Size="12.00">Same formatting.</Text></Paragraph>');
+      const reformattedNumbers = numericFormat.replace('Spacing="1.0"', 'Spacing="1"').replace('Size="12.00"', 'Size="12"');
+      checks.vendorScreenplayComparisonNormalizesNumericFormatting = FDXExchange.compareScreenplay(FDX.parse(numericFormat), FDX.parse(reformattedNumbers))
+        .every(check => check.retained);
       return { checks, compatibility: FDX.compatibility(doc), output };
     }, fixture);
     assert.deepEqual(Object.entries(result.checks).filter(([, ok]) => !ok), []);

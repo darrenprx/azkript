@@ -83,6 +83,13 @@ tests, editor and interchange workflows, and hidden Windows desktop checks for
 saving, PDF export, recovery and security. Interchange always tests the checked-in
 fixtures and also checks a local vendor template corpus when installed. Set
 `FDX_TEMPLATE_DIR` to point to a specific corpus.
+`npm run test:vendor` compares an Azkript export with an authorized Final Draft
+re-save supplied through `AZKRIPT_VENDOR_REFERENCE_DIR`. It checks screenplay
+structure, text, page and element formatting, revision ranges and scene numbers.
+The fixture manifest can also require native production metadata and observed
+page or line parity.
+Page and line claims require the SHA-256 hashes of both observed files, the
+observation date and the original font families.
 Automated accessibility checks inspect Chromium's accessibility backend;
 physical input methods and real screen-reader behavior require separate
 interactive acceptance tests.

@@ -836,10 +836,9 @@
     pageBreakBefore: "StartsNewPage",
   };
 
-  function serializeParagraph(paragraph, indent, scene) {
+  function serializeParagraph(paragraph, indent, scene, revision) {
     const pad = " ".repeat(indent);
     const type = paragraph.type || "Action";
-    const revision = paragraph.revision ? ` RevisionID="${paragraph.revision}"` : "";
     /* The FDX format expects a bare UUID here; a derived one keeps saves stable. */
     const attrs = [
       `Type="${attr(type)}"`,
@@ -889,14 +888,14 @@
     }
     const runs = htmlToRuns(paragraph.html);
     if (!runs.length) {
-      lines.push(`${pad}  <Text${revision}/>`);
+      lines.push(`${pad}  <Text${revision ? ` RevisionID="${revision}"` : ""}/>`);
     } else {
       for (const run of runs) {
         const attrs = { ...(run.attrs || {}) };
         const nodeType = run.nodeType;
         if (run.style) attrs.Style = run.style;
         else delete attrs.Style;
-        if (paragraph.revision) attrs.RevisionID = String(paragraph.revision);
+        if (revision) attrs.RevisionID = String(revision);
         lines.push(nodeType === "DynamicLabel" ? `${pad}  <DynamicLabel${xmlAttrs(attrs)}/>` : `${pad}  <Text${xmlAttrs(attrs)}>${textNode(run.text)}</Text>`);
       }
     }
@@ -972,6 +971,11 @@
     const normalized = FDModel.normalizeDocument(doc);
     const scenes = FDModel.getScenes(normalized);
     const sceneByParagraph = new Map(scenes.map((scene) => [scene.id, scene]));
+    const sourceRevisions = new Map(normalized.sourceFDX?.paragraphs?.map(paragraph => [paragraph.id, paragraph.revision]));
+    // Imported paragraphs retain the original paragraph attribute. An unchanged
+    // model revision is a summary of the source runs, not a new whole-paragraph mark.
+    const writeParagraph = (paragraph, indent) => serializeParagraph(paragraph, indent, sceneByParagraph.get(paragraph.id),
+      sourceRevisions.get(paragraph.id) === paragraph.revision ? null : paragraph.revision);
     const paragraphs = [];
     let index = 0;
     while (index < normalized.paragraphs.length) {
@@ -990,17 +994,13 @@
           [
             '    <Paragraph Type="DualDialogue">',
             "      <DualDialogue>",
-            ...children.map((child) =>
-              serializeParagraph(child, 8, sceneByParagraph.get(child.id)),
-            ),
+            ...children.map((child) => writeParagraph(child, 8)),
             "      </DualDialogue>",
             "    </Paragraph>",
           ].join("\n"),
         );
       } else {
-        paragraphs.push(
-          serializeParagraph(paragraph, 4, sceneByParagraph.get(paragraph.id)),
-        );
+        paragraphs.push(writeParagraph(paragraph, 4));
         index += 1;
       }
     }
