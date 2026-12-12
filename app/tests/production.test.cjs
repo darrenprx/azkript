@@ -1,6 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const M=require('../js/model'),P=require('../js/pagination'),T=require('../js/production-tools');
+const X=require('../js/fdx');
 function fixture(){const d=M.blankDocument();d.titlePage.enabled=false;d.paragraphs=[];for(let i=1;i<=3;i++){const p=M.makeParagraph('Scene Heading',`INT. ROOM ${i} - DAY`);p.pageBreakBefore=i>1;d.paragraphs.push(p,M.makeParagraph('Action',`Unique action on issued page ${i}.`),M.makeParagraph('Character','MARA'),M.makeParagraph('Dialogue',`Line ${i} goes here.`));}return d;}
 test('25: issued pages remain identical, overflow gets A/B, later pages stay fixed, and deletions become omitted',()=>{
   const doc=T.lock(fixture()),layout=P.layout(doc);assert.deepEqual(layout.pages.map(p=>p.label),['1','2','3']);assert.equal(T.revisions(doc).pages.length,0);
@@ -81,6 +82,83 @@ test('30: Fountain and structured imports expose inferred elements and round-tri
   d.paragraphs.push(M.makeParagraph('Custom','&lt;script&gt;\nSecond line'));
   const s=T.importText(T.exportText(d,'structured'),'structured');assert.deepEqual(s.doc.paragraphs.map(M.paragraphText),d.paragraphs.map(M.paragraphText));assert.equal(s.doc.paragraphs.at(-1).type,'Custom');assert.doesNotMatch(s.doc.paragraphs.at(-1).html,/<script>/);
   assert.throws(()=>T.importText('x','structured'),/header/);
+});
+test('Fountain keeps Action spacing and soft breaks separate from block syntax', () => {
+  const { doc, elements } = T.importText('  Card:\r\n\tRoom\t412  \r\n!INT. PRINTED ON CARD\r\n\r\n!   Next beat.\r\n\r\n>   THE END   <\r\n\r\n  MARA\n   Hi.');
+  assert.deepEqual(elements.map(p => [p.type, p.text]), [
+    ['Action', '  Card:\n    Room    412  \nINT. PRINTED ON CARD'],
+    ['Action', '   Next beat.'], ['Action', 'THE END'], ['Character', 'MARA'], ['Dialogue', 'Hi.'],
+  ]);
+  assert.equal(doc.paragraphs[2].alignment, 'center');
+  assert.deepEqual(T.importText(T.exportText(doc)).elements, elements);
+});
+test('Fountain turns inline emphasis into editable runs and preserves escaped literals', () => {
+  const source = '!_A *quiet* beat._ **Bold** ***Both*** **\\*9765\\*** <img src=x> \\_literal\\_';
+  const { doc, elements } = T.importText(source);
+  assert.equal(elements[0].text, 'A quiet beat. Bold Both *9765* <img src=x> _literal_');
+  const runs = X.htmlToRuns(doc.paragraphs[0].html);
+  assert.deepEqual(runs.map(r => [r.text, r.style]), [
+    ['A ', 'Underline'], ['quiet', 'Italic+Underline'], [' beat.', 'Underline'],
+    [' ', ''], ['Bold', 'Bold'], [' ', ''], ['Both', 'Bold+Italic'],
+    [' ', ''], ['*9765*', 'Bold'], [' <img src=x> _literal_', ''],
+  ]);
+  assert.doesNotMatch(doc.paragraphs[0].html, /<img/);
+  assert.deepEqual(X.htmlToRuns(T.importText(T.exportText(doc)).doc.paragraphs[0].html), runs);
+});
+test('Fountain pairs emphasis within a line and leaves unmatched markers visible', () => {
+  const { doc } = T.importText('@MARA\nDial *69 and *23. *Wait\nnow*. **Speak *up***\n\n!\\*plain\\* * spaced * _open');
+  assert.deepEqual(doc.paragraphs.map(M.paragraphText), ['MARA', 'Dial *69 and *23. *Wait', 'now*. Speak up', '*plain* * spaced * _open']);
+  assert.deepEqual(X.htmlToRuns(doc.paragraphs[2].html).map(r => r.style), ['', 'Bold', 'Bold+Italic']);
+});
+test('Fountain triple stars can end either inner style first', () => {
+  const { doc } = T.importText('!***Both** italic* and ***both* bold**');
+  assert.deepEqual(X.htmlToRuns(doc.paragraphs[0].html).map(r => [r.text, r.style]), [
+    ['Both', 'Bold+Italic'], [' italic', 'Italic'], [' and ', ''],
+    ['both', 'Bold+Italic'], [' bold', 'Bold'],
+  ]);
+});
+test('Fountain detects space-separated scene prefixes only at block boundaries', () => {
+  const headings = ['int', 'EXT', 'Est', 'INT./EXT', 'INT/EXT', 'I/E'].map(prefix => prefix + ' HALL - DAY');
+  const { doc } = T.importText(headings.join('\n\n') + ' #1A#\n\nA card reads:\nINT. ROOM\n\n@MARA\nEXT. is short for exterior.\n\n. . .');
+  assert.deepEqual(doc.paragraphs.filter(p => p.type === 'Scene Heading').map(M.paragraphText), headings);
+  assert.equal(doc.paragraphs[5].scene.number, '1A');
+  assert.deepEqual(doc.paragraphs.slice(6).map(p => [p.type, M.paragraphText(p)]), [
+    ['Action','A card reads:\nINT. ROOM'], ['Character','MARA'], ['Dialogue','EXT. is short for exterior.'], ['Action','. . .'],
+  ]);
+});
+test('Fountain preserves styled parentheticals without adding a second pair of parentheses', () => {
+  const doc = fixture();
+  doc.paragraphs.splice(3, 0, M.makeParagraph('Parenthetical', '', {html:'<i>(softly)</i>'}));
+  const p = T.importText(T.exportText(doc)).doc.paragraphs[3];
+  assert.equal(p.type, 'Parenthetical');
+  assert.deepEqual(X.htmlToRuns(p.html), [{text:'(softly)', style:'Italic'}]);
+});
+test('Fountain export uses editable styles, keeps literal markup and resets styles on soft breaks', () => {
+  const doc = fixture();
+  doc.paragraphs = [M.makeParagraph('Action', '', {html:'<b>Go </b><i>now<br>INT. HERE</i> *plain* _x_ \\ [[note]]'})];
+  const output = T.exportText(doc);
+  assert.ok(output.endsWith('!**Go** *now*\n!*INT. HERE* \\*plain\\* \\_x\\_ \\\\ \\[\\[note\\]\\]'), output);
+  const reopened = T.importText(output).doc;
+  assert.equal(M.paragraphText(reopened.paragraphs[0]), 'Go now\nINT. HERE *plain* _x_ \\ [[note]]');
+});
+test('Fountain export cannot turn emphasized path segments into boneyard comments', () => {
+  const doc = fixture();
+  doc.paragraphs = [M.makeParagraph('Action', '', {html:'Open /<em>folder</em>/file. Keep /<strong>this</strong> too.'})];
+  const exported = T.exportText(doc);
+  const reopened = T.importText(exported + '\n\n/* actual comment */').doc;
+  assert.deepEqual(X.htmlToRuns(reopened.paragraphs[0].html), X.htmlToRuns(doc.paragraphs[0].html));
+});
+test('Fountain keeps adjacent combinations of bold, italic and underline within words', () => {
+  const doc = fixture();
+  const styles = ['', 'Bold', 'Italic', 'Underline', 'Bold+Italic', 'Bold+Underline', 'Italic+Underline', 'Bold+Italic+Underline'];
+  doc.paragraphs = styles.flatMap(left => styles.flatMap(middle => styles.map(right =>
+    M.makeParagraph('Action', '', {html:X.runsToHtml([
+      {text:'a',style:left}, {text:'b',style:middle}, {text:'c',style:right},
+    ])}))));
+  const reopened = T.importText(T.exportText(doc)).doc;
+  for (const [index, p] of doc.paragraphs.entries()) {
+    assert.deepEqual(X.htmlToRuns(reopened.paragraphs[index].html), X.htmlToRuns(p.html), p.html);
+  }
 });
 test('Fountain blank lines end speech and dual dialogue stays within consecutive speeches', () => {
   const input = 'MARA (on the radio)\n(quietly)\n\n(Mara shuts the door.)\n\nELIAS^\nToo late.\n\nMARA\nFirst line.\n  \nSecond line.\n\nELIAS^\nMy line.\n\nCUT TO:\n\n>THE END<';

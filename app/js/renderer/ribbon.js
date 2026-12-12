@@ -890,7 +890,8 @@ window.AzkriptRenderer.ribbonActions = function ({
       items: [
         { label: "FDX document (.fdx)", icon: "download", command: "file-export-fdx", shortcut: "Ctrl+Shift+S" },
         { label: "PDF document…", icon: "pdf", command: "file-export-pdf", shortcut: "Ctrl+Shift+E" },
-        { label: "Fountain / plain text…", icon: "file", command: "file-export-text" },
+        { label: "Fountain (.fountain)", icon: "file", command: "file-export-fountain" },
+        { label: "Plain text (.txt)", icon: "file", command: "file-export-text" },
         { label: "Beat Board text…", icon: "board", command: "file-export-beatboard" },
       ],
     },
@@ -1351,6 +1352,7 @@ window.AzkriptRenderer.ribbonActions = function ({
     "file-export": () => fileActions.exportFDX(),
     "file-export-fdx": () => fileActions.exportFDX(),
     "file-export-pdf": () => pageActions.exportPDF(),
+    "file-export-fountain": () => writingTools.exportFountainOrText("fountain"),
     "file-export-text": () => writingTools.exportFountainOrText("txt"),
     "file-export-beatboard": () => fileActions.exportBeatBoard(),
     "file-revert": () => fileActions.revertDocument(),

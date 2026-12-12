@@ -71,14 +71,18 @@ location and shot reports have separate text exports. PDF export runs preflight
 for text coverage, rendered overflow, geometry, requested fonts and revision
 colors. Font substitution is reported as a warning.
 
-Fountain import shows inferred elements and warnings before replacing the
-draft. Its supported screenplay subset includes forced elements, scene numbers,
-parentheticals, dual dialogue, and explicit page breaks. A standalone line of
-three or more equals signs starts the next paragraph on a new page, and Fountain
-export writes those breaks as `===`. Emphasis remains literal, and the preview
-warns when it omits outline or boneyard content. Structured text preserves element
-types and paragraph text, including custom types, but carries no production
-metadata or rich formatting.
+Choose **File → Export → Fountain (.fountain)** to download the draft.
+For import, open **Production and handoff → Fountain and text exchange**.
+The preview shows inferred elements and warns when it omits outline or
+boneyard content. Review it before replacing the draft.
+
+Fountain supports forced elements, scene numbers, parentheticals, dual
+dialogue and page breaks (`===`). Action keeps indentation and single line
+breaks. Each tab becomes four spaces. In script text, `*italic*`, `**bold**`,
+`***bold italic***` and `_underline_` become editable formatting. Emphasis
+can nest within one line. Escape literal markers with a backslash, as in
+`\*quiet\*`. Structured text preserves element types and paragraph text,
+including custom types, but carries no production metadata or rich formatting.
 
 Table-read settings include pronunciation replacements, per-speaker voice,
 rate/pitch and estimated scene duration. Desktop WAV export uses installed

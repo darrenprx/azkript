@@ -764,24 +764,19 @@ window.AzkriptRenderer.writingTools = function ({
     });
   }
   function exportFountainOrText(format = "txt") {
-    const lines = [];
-    lines.push(`Title: ${documentSession.doc.title || "Untitled Screenplay"}`);
-    lines.push(`Author: ${documentSession.doc.author || ""}`);
-    lines.push("");
-    documentSession.doc.paragraphs.forEach((p) => {
-      const text = paragraphText(p);
-      if (format === "fountain") {
-        if (p.type === "Scene Heading") lines.push(`\n.${text.toUpperCase()}`);
-        else if (p.type === "Character") lines.push(`\n@${text.toUpperCase()}`);
-        else if (p.type === "Transition") lines.push(`\n> ${text.toUpperCase()}`);
-        else lines.push(text);
-      } else {
-        lines.push(p.type === "Character" || p.type === "Dialogue" ? `    ${text}` : text);
-      }
-    });
+    const doc = documentSession.doc;
+    const contents = format === "fountain" ? FDProduction.exportText(doc) : [
+      `Title: ${doc.title || "Untitled Screenplay"}`,
+      `Author: ${doc.author || ""}`,
+      "",
+      ...doc.paragraphs.map(p => {
+        const text = paragraphText(p);
+        return p.type === "Character" || p.type === "Dialogue" ? `    ${text}` : text;
+      }),
+    ].join("\n");
     const ext = format === "fountain" ? "fountain" : "txt";
     const filename = `${(documentSession.doc.title || "screenplay").replace(/[<>:"/\\|?*]/g, "").trim() || "screenplay"}.${ext}`;
-    FDX.download(filename, lines.join("\n"), "text/plain;charset=utf-8");
+    FDX.download(filename, contents, "text/plain;charset=utf-8");
     modalActions.toast(`Exported .${ext.toUpperCase()}`, `${filename} downloaded.`, "success");
   }
   function toggleSprintWidget(force) {

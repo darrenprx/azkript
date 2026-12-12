@@ -110,6 +110,105 @@
     for(const item of environment.domIssues||[])add('rendered-overflow',item);
     return {ok:!issues.some(i=>i.severity==='error'),issues,pageCount:layout.pages.length,pageSize:{width:g.width,height:g.height}};
   }
+  const emphasis = { '_': 'Underline', '**': 'Bold', '*': 'Italic' };
+  const tags = { '_': 'u', '**': 'strong', '*': 'em' };
+
+  // Pair delimiters on one physical line. Only replace an opener once it
+  // has a closer, so incomplete markup and escaped punctuation stay visible.
+  function fountainHtml(line) {
+    const parts = [], stack = [];
+    let offset = 0;
+    for (const match of line.matchAll(/\\([\\*_\[\]]|\/(?=\*))|\*+|_+/g)) {
+      let marker = match[0];
+      const start = match.index;
+      parts.push(M.escapeHtml(line.slice(offset, start)));
+      offset = start + marker.length;
+      if (match[1]) {
+        parts.push(match[1]);
+        continue;
+      }
+      const before = line[start - 1] || ' ', after = line[offset] || ' ';
+      const canClose = flanking(before, after);
+      const canOpen = flanking(after, before);
+      // A triple star can close nested bold and italic, or close one
+      // style and start the other at the same character boundary.
+      while (canClose && stack.length && marker.startsWith(stack.at(-1).marker)) {
+        const top = stack.at(-1);
+        if (top.marker === '*' && marker === '**') {
+          const outer = stack.at(-2);
+          if (outer?.marker !== '**' || outer.index + 1 !== top.index) break;
+          // The first closer disambiguates which half of *** was outer.
+          outer.marker = '*';
+          parts[outer.index] = '*';
+          top.marker = '**';
+        }
+        stack.pop();
+        const tag = tags[top.marker];
+        parts[top.index] = '<' + tag + '>';
+        parts.push('</' + tag + '>');
+        marker = marker.slice(top.marker.length);
+      }
+      if (!canOpen || marker.length > 3 || marker.startsWith('__')) {
+        parts.push(marker);
+        continue;
+      }
+      for (const token of marker === '***' ? ['**', '*'] : [marker]) {
+        if (!token) continue;
+        if (!stack.some(item => item.marker === token)) stack.push({marker: token, index: parts.length});
+        parts.push(token);
+      }
+    }
+    parts.push(M.escapeHtml(line.slice(offset)));
+    return parts.join('');
+  }
+
+  function flanking(inside, outside) {
+    // A delimiter must face non-space text. Punctuation can begin or end
+    // a span at a word boundary, as can nested markup and escaped literals.
+    return !/\s/.test(inside) && (/[*_\\]/.test(inside) ||
+      !/[\p{P}\p{S}]/u.test(inside) || /[\s\p{P}\p{S}]/u.test(outside));
+  }
+
+  function fountainText(html) {
+    const output = [], active = [];
+    let spaces = '';
+    function closeStyles(next) {
+      let shared = 0;
+      while (shared < active.length && next.includes(active[shared])) shared++;
+      while (active.length > shared) output.push(active.pop());
+    }
+    function changeStyle(next) {
+      closeStyles(next);
+      output.push(spaces);
+      spaces = '';
+      for (const marker of next) {
+        if (!active.includes(marker)) {
+          active.push(marker);
+          output.push(marker);
+        }
+      }
+    }
+    for (const run of X.htmlToRuns(html)) {
+      const styles = run.style.split('+');
+      const markers = Object.keys(emphasis).filter(marker => styles.includes(emphasis[marker]));
+      for (const part of run.text.match(/[^\S\n]+|\n|\S+/g) || []) {
+        if (part === '\n') {
+          changeStyle([]);
+          output.push('\n');
+        } else if (/\s/.test(part[0])) {
+          closeStyles(markers);
+          spaces += part;
+        } else {
+          changeStyle(markers);
+          output.push(part.replace(/([\\*_\[\]])/g,'\\$1'));
+        }
+      }
+    }
+    changeStyle([]);
+    // A slash immediately before emphasis would start a boneyard comment.
+    return output.join('').replace(/\/(?=\*)/g, '\\/');
+  }
+
   function exportText(doc,format='fountain'){
     if(format==='structured')return '# Azkript structured screenplay v1\n'+doc.paragraphs.map(p=>p.type+'\t'+JSON.stringify(text(p))).join('\n');
     const issued = Object.keys(doc.production?.sceneNumbers || {}).length > 0;
@@ -117,15 +216,15 @@
       .filter(scene => issued || scene.paragraph.scene?.number)
       .map(scene => [scene.id, scene.number]));
     const rendered=doc.paragraphs.map(p=>{
-      const s=text(p),safe=s.replace(/([\\*_\[\]])/g,'\\$1');
+      const safe=fountainText(p.html);
       if(p.type==='Scene Heading')return '.'+safe+(numbers.has(p.id)?` #${numbers.get(p.id)}#`:'');
       if(p.type==='Character')return '@'+safe+(p.dualSide===1?' ^':'');
-      if(p.type==='Parenthetical')return /^\(.*\)$/.test(safe)?safe:`(${safe})`;
+      if(p.type==='Parenthetical')return /^\(.*\)$/.test(text(p))?safe:`(${safe})`;
       if(p.type==='Transition')return '>'+safe;
       if(p.type==='Lyrics')return '~'+safe;
       if(p.type==='Dialogue')return safe || '  ';
       if(p.type==='Action' && p.alignment==='center')return `>${safe}<`;
-      return '!'+safe;
+      return '!'+safe.replace(/\n/g,'\n!');
     });
     return `Title: ${doc.title.replace(/\n/g,' ')}\nAuthor: ${doc.author.replace(/\n/g,' ')}\n\n` + rendered.map((line, index) => {
       const paragraph = doc.paragraphs[index];
@@ -140,8 +239,11 @@
   function stripFountainBoneyard(source, warnings) {
     const visible = [];
     let start = 0;
-    let open = source.indexOf('/*');
-    while (open !== -1) {
+    const openings = /\\[\\/]|\/\*/g;
+    let match;
+    while ((match = openings.exec(source))) {
+      if (match[0] !== '/*') continue;
+      const open = match.index;
       const close = source.indexOf('*/', open + 2);
       if (close === -1) {
         warnings.push('An unclosed boneyard comment was kept as screenplay text.');
@@ -149,7 +251,7 @@
       }
       visible.push(source.slice(start, open));
       start = close + 2;
-      open = source.indexOf('/*', start);
+      openings.lastIndex = start;
     }
     if (start) warnings.push('Boneyard text omitted.');
     visible.push(source.slice(start));
@@ -161,8 +263,8 @@
     let pageBreak = false;
     const add=(type,s)=>{
       if(!Object.hasOwn(M.ELEMENTS,type)){if(['__proto__','constructor','prototype'].includes(type)||type.length>100)throw new Error('Invalid element type.');doc.elements[type]={...M.ELEMENTS.Action,label:type};}
-      const p=M.makeParagraph(type,s);
-      p.html=p.html.replace(/\n/g,'<br>');
+      const p=M.makeParagraph(type,'');
+      p.html=format==='structured' ? M.plainTextToHtml(s) : fountainHtml(s);
       if (pageBreak) {
         p.pageBreakBefore = true;
         pageBreak = false;
@@ -190,22 +292,35 @@
           continue;
         }
         if(/^(#|=|\[\[)/.test(s)){warnings.push('Outline or note line omitted: '+s.slice(0,80));dialogue=false;previousCue=null;continue;}
-        const unescape=v=>v.replace(/\\([\\*_\[\]])/g,'$1');let type;
+        let type;
         const startsBlock = !lines[i - 1]?.trim() || (pageBreak && !dialogue);
         const separated = startsBlock && !lines[i + 1]?.trim();
         const centered=s.startsWith('>')&&s.endsWith('<');
-        if(s[0]==='!'){type='Action';s=s.slice(1);dialogue=false;}
-        else if(/^\.(?!\.)/.test(s)||/^(INT\.?\/EXT\.?|INT\.?|EXT\.?|EST\.?|I\/E)\s*\./i.test(s)){type='Scene Heading';if(s[0]==='.')s=s.slice(1);dialogue=false;}
+        if(s[0]==='!'){type='Action';s=lines[i].replace(/^(\s*)!/, '$1');dialogue=false;}
+        else if(/^\.[^\s.]/.test(s) || (separated && /^(?:INT\.?\/EXT|INT|EXT|EST|I\/E)[. ]/i.test(s))){
+          type='Scene Heading';
+          if(s[0]==='.')s=s.slice(1);
+          dialogue=false;
+        }
         else if(centered){type='Action';s=s.slice(1,-1).trim();dialogue=false;}
         else if(s[0]==='>' || (separated && /^[A-Z0-9 ]+ TO:$/.test(lines[i]))){type='Transition';if(s[0]==='>')s=s.slice(1).trim();dialogue=false;}
         else if(s[0]==='~'){type='Lyrics';s=s.slice(1);dialogue=false;}
         else if(s[0]==='@'||(/^[A-Z][A-Z0-9 .'’\-]{0,60}(?:\s*\([^)]*\))?(?:\s*\^)?$/.test(s)&&lines[i+1]?.trim()&&startsBlock)){type='Character';if(s[0]==='@')s=s.slice(1);dialogue=true;}
-        else if(dialogue&&/^\(.*\)$/.test(s))type='Parenthetical';
-        else type=dialogue?'Dialogue':'Action';
+        else if(dialogue)type='Dialogue';
+        else {type='Action';s=lines[i];}
+        if(type==='Action' && !centered){
+          s=s.replace(/\t/g,'    ');
+          const last=doc.paragraphs.at(-1);
+          if(!startsBlock && last?.type==='Action' && last.alignment!=='center'){
+            last.html+='<br>'+fountainHtml(s);
+            continue;
+          }
+        }
         const dual=type==='Character'&&s.endsWith('^');
         if(dual)s=s.slice(0,-1).trimEnd();
         const number=type==='Scene Heading'?s.match(/\s+#([^#]+)#$/):null;if(number)s=s.slice(0,number.index);
-        add(type,unescape(s));const p=doc.paragraphs.at(-1);if(number)p.scene.number=number[1];
+        add(type,s);const p=doc.paragraphs.at(-1);if(number)p.scene.number=number[1];
+        if(type==='Dialogue' && /^\(.*\)$/.test(text(p)))p.type='Parenthetical';
         if(centered)p.alignment='center';
         if(type==='Character'){
           const cue=doc.paragraphs[previousCue];
@@ -220,7 +335,6 @@
         }else if(!dialogue)previousCue=null;
       }
       if (pageBreak) warnings.push('A trailing page break had no following paragraph.');
-      warnings.push('Fountain emphasis is imported as literal text; review inferred elements before applying.');
     }
     if(!doc.paragraphs.length)throw new Error('No screenplay paragraphs were found.');
     return {doc:M.normalizeDocument(doc),warnings:[...new Set(warnings)],elements:doc.paragraphs.map(p=>({

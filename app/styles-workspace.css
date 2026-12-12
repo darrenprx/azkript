@@ -8,6 +8,7 @@
 .quick-access > button[hidden], .quick-access__divider[hidden] { display: none; }
 .workspace-results { display: grid; gap: 8px; max-height: 45vh; overflow: auto; }
 .workspace-results .history-version { width: 100%; text-align: left; }
+.exchange-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .scene-operation-row { display: flex; align-items: center; gap: 8px; padding: 8px; }
 .editor-stage:has(> .scratchpad-dock:not([hidden])) { padding-right: 320px; }
 .scratchpad-dock { position: absolute; z-index: 12; inset: 0 0 0 auto; width: 312px;
