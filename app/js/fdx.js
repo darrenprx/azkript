@@ -544,8 +544,8 @@
   const scriptNoteText = note => directChildren(note, "paragraph").map(paragraphRunText).join("\n").trim();
 
   // Document ScriptNotes use offsets in the outer Content stream. A paragraph
-  // separator takes one position. In the observed FD13 re-save a dual object
-  // occupies two positions, independent of the text in its nested columns.
+  // separator takes one position. Observed FD13 dual and omitted scene objects
+  // occupy two positions each, independent of their nested screenplay text.
   function scriptNoteSpans(content, paragraphs) {
     const spans = [];
     let start = 0, index = 0;
@@ -561,7 +561,7 @@
         return tagName(child) === "dynamiclabel" ? "\ufffc" : "";
       }).join("");
       spans.push({ start, text, paragraph: paragraphs[index++] });
-      start += text.length + 1;
+      start += text.length + 1 + (firstChild(node, "omittedscene") ? 2 : 0);
     }
     return spans;
   }

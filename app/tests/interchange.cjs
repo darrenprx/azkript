@@ -196,6 +196,16 @@ async function walk(folder) {
       dualNote.paragraphs[1].html += ' A longer line.';
       checks.noteAfterDualIgnoresNestedText = dualNote.paragraphs[5].note === 'On B' &&
         read(FDX.serialize(dualNote)).querySelector('ScriptNote').getAttribute('Range') === '5,5';
+      const omittedNote = FDX.parse(`<FinalDraft><Content>
+        <Paragraph Type="Scene Heading"><Text>Omitted</Text><OmittedScene>
+          <Paragraph Type="Action"><Text>Hidden action.</Text></Paragraph>
+        </OmittedScene></Paragraph>
+        <Paragraph Type="Action"><Text>End</Text></Paragraph>
+        </Content><ScriptNotes><ScriptNote Range="12,12"><Paragraph><Text>Last note</Text></Paragraph></ScriptNote></ScriptNotes></FinalDraft>`);
+      omittedNote.paragraphs.unshift(FDModel.makeParagraph('Action', 'Test'));
+      const omittedOut = FDX.serialize(omittedNote);
+      checks.noteAfterOmissionKeepsItsAnchor = omittedNote.paragraphs[2].note === 'Last note' &&
+        read(omittedOut).querySelector('ScriptNote').getAttribute('Range') === '17,17' && FDX.parse(omittedOut).paragraphs[2].note === 'Last note';
       const invalidRange = FDX.parse(noteXML.replace('10,15', '200,205'));
       checks.unresolvedNoteStaysInSource = !invalidRange.paragraphs.some(p => p.note) &&
         !!read(FDX.serialize(invalidRange)).querySelector('ScriptNote[Range="200,205"]') &&
