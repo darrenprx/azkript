@@ -25,6 +25,12 @@ browser services, including selected speech voices and spelling dictionaries.
 Those services may have their own network behavior and privacy policies.
 Opening an external link uses the default browser or mail application.
 
+FDX handoff feedback is optional. The preview contains the app version,
+desktop or browser mode and your selected answers. Azkript does not save a
+feedback history. Copying puts the preview on the system clipboard. Opening
+the issue tracker sends no answers to GitHub. Anything you choose to post
+there is public.
+
 Uninstall keeps the local profile. Deleting the app or an FDX file therefore
 does not remove its recovery copies or version history. After making independent
 backups, close Azkript before deleting a profile you no longer need. A browser

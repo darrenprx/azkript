@@ -3278,6 +3278,17 @@ dialog.is-closing::backdrop {
   margin-bottom: 14px;
 }
 
+.dialog-body .handoff-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  row-gap: 10px;
+  margin-bottom: 10px;
+}
+
+.dialog-body .handoff-fields .field {
+  margin-bottom: 0;
+  gap: 3px;
+}
+
 .dialog-body .field span {
   font-size: var(--fs-2xs);
   font-weight: 600;

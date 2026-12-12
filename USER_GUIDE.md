@@ -172,6 +172,29 @@ with unique scene headings as a fallback. Repeated headings with insufficient
 evidence are shown as uncertain matches. Both files and the current draft stay
 intact.
 
+### FDX handoff feedback
+
+After checking a draft you plan to exchange, expand **FDX handoff feedback**
+in Compatibility review or below the comparison results. Choose the check,
+where the draft came from and what you did next. If a warning prompted you
+to inspect revision marks but you sent the file unchanged, include that too.
+Use **Not verified yet** if you haven't checked the result in the receiving
+editor. A practice file and a second check of the same draft don't count as
+another handoff.
+
+Review the preview and copy it before changing files or closing the dialog.
+Azkript includes only the version, desktop or browser mode and your selections.
+**Open issue tracker** opens GitHub separately. Choose **FDX handoff feedback**
+and paste the preview if you want to share it. Issues are public. Leave out
+drafts, screenshots, names, paths and warning text.
+
+For a later discovery, update the same issue or use **Help → Submit Feedback
+→ Feedback about → FDX handoff feedback**. Builds without this form can use
+the [GitHub questionnaire](https://github.com/darrenprx/azkript/issues/new?template=fdx_handoff.yml)
+directly.
+
+### Other limits
+
 FDX/FDXT compatibility and pagination are implemented independently. Exact
 page/line parity with other editors is not guaranteed. Some native metadata can
 be preserved or edited without reproducing every originating-editor feature.

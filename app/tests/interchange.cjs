@@ -306,6 +306,20 @@ async function walk(folder) {
     const currentDraft = () => page.locator('.para').allTextContents();
     const live = await currentDraft();
     await page.locator('.ribbon-tab-panel:not([hidden]) [data-ribbon-command="file-compatibility"]').click();
+    await page.evaluate(() => {
+      window.feedbackCopies = [];
+      window.feedbackLinks = [];
+      navigator.clipboard.writeText = async text => { window.feedbackCopies.push(text); };
+      window.open = url => { window.feedbackLinks.push(url); };
+    });
+    const feedback = page.locator('summary').filter({ hasText: 'FDX handoff feedback' });
+    const preview = page.getByLabel('Handoff preview');
+    await feedback.click({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Copy handoff feedback' }).click();
+    assert.deepEqual(await page.evaluate(() => window.feedbackCopies), []);
+    await page.getByLabel('Which file').selectOption({ label: 'Real draft from another editor' });
+    await page.getByLabel('What did you do').selectOption({ label: 'Checked the file more closely' });
+    assert.match(await preview.inputValue(), /Check: Compatibility review/);
     await page.getByRole('button', { name: 'Compare FDX files', exact: true }).click();
     await page.getByLabel('Earlier FDX').setInputFiles({ name: 'earlier.fdx', mimeType: 'application/xml', buffer: Buffer.from(fixture) });
     await page.getByLabel('Later FDX').setInputFiles({ name: 'later.fdx', mimeType: 'application/xml', buffer: Buffer.from('<FinalDraft>') });
@@ -316,6 +330,28 @@ async function walk(folder) {
     await page.waitForFunction(() => document.querySelector('#fdxCompareStatus').textContent.includes('1 changed'));
     assert.deepEqual(await currentDraft(), live, 'comparison does not replace or edit the active screenplay');
     assert.match(await page.locator('#fdxCompareResults').innerText(), /INT\. LAB - DAWN/);
+    await feedback.click();
+    await page.getByLabel('Which file').selectOption({ label: 'Real draft from another editor' });
+    await page.getByLabel('What did you do').selectOption({ label: 'Sent it unchanged' });
+    await page.getByLabel('How accurate').selectOption({ label: 'False alarm' });
+    await page.getByLabel('How long').selectOption({ label: 'Under a minute' });
+    await page.getByLabel('What did the check miss').selectOption({ label: 'Formatting' });
+    await page.getByLabel('Used this check before').selectOption({ label: 'Yes, on another editor’s FDX' });
+    const expected = [
+      `Azkript ${require('../../package.json').version} (browser) · FDX handoff`,
+      'Check: Compare FDX files', 'File: Real draft from another editor', 'Action: Sent it unchanged',
+      'Findings: False alarm', 'Time to understand: Under a minute', 'Missed: Formatting',
+      'Repeat use: Yes, on another editor’s FDX',
+    ].join('\n');
+    assert.equal(await preview.inputValue(), expected);
+    await page.getByRole('button', { name: 'Copy handoff feedback' }).click();
+    assert.deepEqual(await page.evaluate(() => [window.feedbackCopies, window.feedbackLinks]), [[expected], []]);
+    await page.getByRole('button', { name: 'Open issue tracker' }).click();
+    assert.deepEqual(await page.evaluate(() => window.feedbackLinks), ['https://github.com/darrenprx/azkript/issues/new/choose']);
+    await page.getByLabel('Later FDX').setInputFiles([]);
+    assert.equal(await preview.count(), 0);
+    assert.deepEqual(await currentDraft(), live);
+    console.log('PASS: handoff feedback copies only the preview and resets on file change');
     console.log('PASS: read-only two-file comparison through Compatibility Review');
     const templateFolder = process.env.FDX_TEMPLATE_DIR || 'C:/Program Files (x86)/Final Draft 13/Templates';
     const templates = await walk(templateFolder).catch(error => {

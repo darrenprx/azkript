@@ -34,6 +34,9 @@ original copy when moving a draft between applications.
 
 Use **File → Compatibility** to inspect the outgoing FDX and check two drafts
 for screenplay or metadata changes before sharing them.
+If you use these checks on a real handoff, [tell us what you inspected,
+corrected or sent](https://github.com/darrenprx/azkript/issues/new?template=fdx_handoff.yml).
+GitHub issues are public. Keep your files private.
 
 ## Get Azkript
 

@@ -59,7 +59,25 @@ const root = path.resolve(__dirname, '../..');
     await page.waitForFunction(() => !document.querySelector('#appDialog').open);
     await app.evaluate(({ app, shell }) => { app.testExternalUrls = []; shell.openExternal = async url => { app.testExternalUrls.push(url); }; });
     await page.locator('[data-ribbon-command="help-feedback"]').click();
+    await page.locator('#feedbackText').fill('Private general feedback');
+    await page.getByLabel('Feedback about').selectOption('handoff');
+    await page.getByLabel('Which check').selectOption({ label: 'Compatibility review' });
+    await page.getByLabel('Which file').selectOption({ label: 'Practice or test file' });
+    await page.getByLabel('What did you do').selectOption({ label: 'Corrected the draft' });
+    await page.getByLabel('What did you correct').selectOption({ label: 'Notes' });
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new Error('Clipboard blocked'); };
+    });
+    await page.getByRole('button', { name: 'Copy feedback', exact: true }).click();
+    await page.getByText(/Clipboard blocked/).waitFor();
+    const selected = await page.getByLabel('Handoff preview').evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd));
+    assert.equal(selected, [`Azkript ${info.version} (desktop) · FDX handoff`, 'Check: Compatibility review',
+      'File: Practice or test file', 'Action: Corrected the draft', 'Area: Notes'].join('\n'));
+    assert.deepEqual(await app.evaluate(({ app }) => app.testExternalUrls), []);
     await page.getByRole('button', { name: 'Open issue tracker', exact: true }).click();
+    await page.getByLabel('Feedback about').selectOption('general');
+    assert.equal(await page.locator('#feedbackText').inputValue(), 'Private general feedback');
+    await page.locator('#dialogActions').getByRole('button', { name: 'Close', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#appDialog').open);
     assert.deepEqual(await app.evaluate(({ app }) => app.testExternalUrls), ['https://github.com/darrenprx/azkript/issues/new/choose']);
     const preferences = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());

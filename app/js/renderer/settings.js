@@ -57,7 +57,7 @@ window.AzkriptRenderer.settingsActions = function ({
   /* ---------- help & account --------------------------------------- */
   function appVersionString() {
     if (desktopState.appInfo && desktopState.appInfo.version) return desktopState.appInfo.version;
-    return "1.2.0";
+    return "1.3.0";
   }
   function openWebsite(url) {
     if (!url) return;
@@ -124,7 +124,7 @@ window.AzkriptRenderer.settingsActions = function ({
         <div class="shortcut-grid" style="grid-template-columns:1fr">
           <button type="button" class="shortcut-row" data-gethelp="guide" style="border:0;background:transparent;text-align:left"><span>${icon("book")} User guide & shortcuts</span><strong>F1</strong></button>
           <button type="button" class="shortcut-row" data-gethelp="tutorials" style="border:0;background:transparent;text-align:left"><span>${icon("sparkle")} Idea to Draft tutorials</span><strong>Learn</strong></button>
-          <button type="button" class="shortcut-row" data-gethelp="feedback" style="border:0;background:transparent;text-align:left"><span>${icon("feedback")} Send feedback</span><strong>Email</strong></button>
+          <button type="button" class="shortcut-row" data-gethelp="feedback" style="border:0;background:transparent;text-align:left"><span>${icon("feedback")} Submit Feedback</span><strong>GitHub</strong></button>
           <button type="button" class="shortcut-row" data-gethelp="about" style="border:0;background:transparent;text-align:left"><span>${icon("info")} About Azkript</span><strong>Version</strong></button>
         </div>`,
       actions: [{ label: "Close", kind: "primary" }],
@@ -209,18 +209,88 @@ window.AzkriptRenderer.settingsActions = function ({
       actions: [{ label: "Done", kind: "primary" }],
     });
   }
+  function openIssueTracker() {
+    openWebsite("https://github.com/darrenprx/azkript/issues/new/choose");
+  }
+  function mountHandoffForm(host, check) {
+    const areas = ["Text or element types", "Formatting", "Revisions", "Scene numbers or omissions", "Notes", "Page breaks", "Metadata or private data", "Scene matching", "Other"];
+    const fields = [
+      ["Check", "Which check?", ["Compatibility review", "Compare FDX files"], true],
+      ["File", "Which file did you check?", ["Real draft from another editor", "Real draft from Azkript", "Real draft, origin unknown", "Practice or test file"], true],
+      ["Action", "What did you do after checking?", ["Corrected the draft", "Checked the file more closely", "Inspected it and sent it unchanged", "Sent a different copy", "Held off sending", "Sent it unchanged", "No change to my plans"], true],
+      ["Area", "What did you correct or inspect?", areas],
+      ["Findings", "How accurate were the findings?", ["Useful finding", "False alarm", "Both useful and false alarms", "No findings", "Could not tell", "Check failed"]],
+      ["Time to understand", "How long to understand the result?", ["Under a minute", "1–5 minutes", "Over 5 minutes", "Still unclear"]],
+      ["Missed", "What did the check miss?", ["Nothing noticed", "Not verified yet", ...areas]],
+      ["Repeat use", "Used this check before on another handoff?", ["Yes, on another editor’s FDX", "Yes, on an Azkript FDX", "Yes, origin unknown", "No, first handoff"]],
+    ];
+    host.innerHTML = `
+      <p>Describe one handoff. Nothing is sent automatically. GitHub issues are public, so keep your files private.</p>
+      <div class="field-grid handoff-fields">${fields.map(([, question, choices, required]) => `
+        <label class="field"><span>${question}</span>
+          <select ${required ? "required" : ""}><option value="">${required ? "Choose…" : "Optional"}</option>
+            ${choices.map(choice => `<option>${choice}</option>`).join("")}
+          </select></label>`).join("")}</div>
+      <label class="field"><span>Handoff preview</span><textarea readonly></textarea></label>
+      <p role="status"></p>
+      <p>To share, copy the preview and paste it into <strong>FDX handoff feedback</strong> on GitHub.</p>`;
+    const selects = $$("select", host);
+    const preview = $("textarea", host), status = $('[role="status"]', host);
+    if (check) selects[0].value = check;
+    function updatePreview() {
+      const lines = [`Azkript ${appVersionString()} (${isDesktop ? "desktop" : "browser"}) · FDX handoff`];
+      fields.forEach(([label], index) => {
+        const choice = selects[index].value;
+        if (choice) lines.push(`${label}: ${choice}`);
+      });
+      preview.value = lines.join("\n");
+      preview.rows = lines.length;
+      status.textContent = "";
+    }
+    host.addEventListener("change", updatePreview);
+    updatePreview();
+    return async function copyHandoff() {
+      for (const select of selects) if (!select.reportValidity()) return;
+      try {
+        await navigator.clipboard.writeText(preview.value);
+        status.textContent = "Handoff feedback copied.";
+      } catch (error) {
+        preview.select();
+        status.textContent = `Clipboard unavailable (${error.message}). Copy the selected preview manually.`;
+      }
+    };
+  }
+  function addHandoffFeedback(parent, check) {
+    const details = document.createElement("details");
+    details.className = "safety-details";
+    details.innerHTML = `<summary>FDX handoff feedback</summary><div></div>
+      <button type="button" class="btn btn--primary" data-copy>Copy handoff feedback</button>
+      <button type="button" class="btn" data-tracker>Open issue tracker</button>`;
+    parent.appendChild(details);
+    const copy = mountHandoffForm($("div", details), check);
+    $("[data-copy]", details).addEventListener("click", copy);
+    $("[data-tracker]", details).addEventListener("click", openIssueTracker);
+  }
   function openFeedbackDialog() {
     modalActions.openDialog({
       eyebrow: "Help · Feedback",
       title: "Submit Feedback",
+      wide: true,
       body: `
-        <label class="field"><span>What should improve?</span><textarea id="feedbackText" rows="5" maxlength="2000" placeholder="Describe the workflow, bug or idea…"></textarea></label>
-        <p class="dialog-note">Copy your feedback, then open the project's issue tracker. Use a synthetic example and remove private script text and personal file paths before sharing.</p>`,
+        <label class="field"><span>Feedback about</span><select id="feedbackTopic"><option value="general">General feedback</option><option value="handoff">FDX handoff feedback</option></select></label>
+        <div id="handoffFeedback" hidden></div>
+        <div id="generalFeedback">
+          <label class="field"><span>What should improve?</span><textarea id="feedbackText" rows="5" maxlength="2000" placeholder="Describe the workflow, bug or idea…"></textarea></label>
+          <p class="dialog-note">Copy your feedback, then open the project's issue tracker. Use a synthetic example and remove private script text and personal file paths before sharing.</p>
+        </div>`,
       actions: [
-        { label: "Cancel" },
+        { label: "Close" },
         {
           label: "Copy feedback",
+          kind: "primary",
+          keepOpen: true,
           onClick: () => {
+            if (topic.value === "handoff") return copyHandoff();
             const text = $("#feedbackText", els.dialogBody).value.trim();
             if (!text) return;
             writingTools.copyText(
@@ -230,14 +300,14 @@ window.AzkriptRenderer.settingsActions = function ({
             );
           },
         },
-        {
-          label: "Open issue tracker",
-          kind: "primary",
-          onClick: () => {
-            openWebsite('https://github.com/darrenprx/azkript/issues/new/choose');
-          },
-        },
+        { label: "Open issue tracker", keepOpen: true, onClick: openIssueTracker },
       ],
+    });
+    const topic = $("#feedbackTopic"), handoff = $("#handoffFeedback");
+    const copyHandoff = mountHandoffForm(handoff);
+    topic.addEventListener("change", () => {
+      handoff.hidden = topic.value !== "handoff";
+      $("#generalFeedback").hidden = !handoff.hidden;
     });
   }
   function openAccountDialog() {
@@ -882,6 +952,7 @@ window.AzkriptRenderer.settingsActions = function ({
     });
   }
   return {
+    addHandoffFeedback,
     loadSample,
     openAboutDialog,
     openAccountDialog,

@@ -16,6 +16,7 @@ window.AzkriptRenderer.fileActions = function ({
   planningViews,
   preferences,
   ribbonActions,
+  settingsActions,
   shared,
   speechActions,
   workspaceLayout,
@@ -1078,6 +1079,7 @@ window.AzkriptRenderer.fileActions = function ({
         { label: "Close", kind: "primary" },
       ],
     });
+    settingsActions.addHandoffFeedback(els.dialogBody, "Compatibility review");
   }
   function openFDXComparison(backToReview) {
     modalActions.openDialog({ eyebrow: "FDX exchange", title: "Compare FDX files", wide: true,
@@ -1120,8 +1122,10 @@ window.AzkriptRenderer.fileActions = function ({
             <div class="text-diff">${excerpt("Earlier excerpt", event.beforeText)}${excerpt("Later excerpt", event.afterText)}</div></details>`).join("")}
           ${total > report.events.length ? `<p>Showing ${report.events.length} of ${total} findings.</p>` : ""}`;
       } catch (error) {
-        if (stillCurrent()) status.textContent = error.message || "The FDX files could not be compared.";
+        if (!stillCurrent()) return;
+        status.textContent = error.message || "The FDX files could not be compared.";
       }
+      settingsActions.addHandoffFeedback(results, "Compare FDX files");
     }
   }
   function openNativeMetadataEditor(selectedSection) {

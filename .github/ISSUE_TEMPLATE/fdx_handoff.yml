@@ -1,0 +1,35 @@
+name: FDX handoff feedback
+description: Tell us what you checked, corrected or sent after reviewing an editable FDX.
+title: "[FDX handoff] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Use a generic title such as "Checked revision marks".
+        Keep scripts, screenshots, names, paths, IDs and raw warning text private.
+        For security concerns, follow SECURITY.md.
+  - type: textarea
+    id: handoff
+    attributes:
+      label: One FDX handoff
+      description: |
+        Paste the handoff preview from Azkript, or answer below in your own words.
+        Include unchanged decisions and checks that found nothing. Mark practice runs as tests.
+      placeholder: |
+        Azkript version and desktop or browser
+        Compatibility review or Compare FDX files
+        Real FDX from another editor, real Azkript draft, unknown origin or test
+        What you corrected, inspected or sent differently, if anything
+        Useful findings or false alarms, and time to understand them
+        Anything the check missed, or whether you have verified the result yet
+        Previous use on a different handoff, especially another editor's FDX
+    validations:
+      required: true
+  - type: textarea
+    id: followup
+    attributes:
+      label: What happened next?
+      description: |
+        Optional. Describe the issue by category, such as a missing note or a changed scene number.
+        If another editor revealed it, include the editor and version if known.
+        Update this issue if you learn more about the same handoff.
