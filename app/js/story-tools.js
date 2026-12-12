@@ -242,12 +242,44 @@
     if (g.edges.some(e => e.from === value.from && e.to === value.to)) throw new Error('These items are already linked.');
     return change(doc, s => s.links.push({id:M.uid('link'),from:value.from,to:value.to,label:text(value.label,200)||'affects'}));
   }
+  function downstream(g) {
+    const nodes = new Map(g.nodes.map(node => [node.id, node]));
+    const edges = new Map();
+    for (const {from, to} of g.edges) {
+      if (!nodes.has(to)) continue;
+      if (!edges.has(from)) edges.set(from, []);
+      edges.get(from).push(to);
+    }
+    return source => {
+      const reached = new Map([[source, null]]);
+      for (const parent of reached.keys()) {
+        for (const target of edges.get(parent) || []) {
+          if (!reached.has(target)) reached.set(target, parent);
+        }
+      }
+      return reached;
+    };
+  }
   function impact(doc, sceneId) {
-    const g = graph(doc), seen = new Set([id(sceneId)]); let grew = true;
-    while (grew) { grew = false; for (const e of g.edges) if (!e.missing && seen.has(e.from) && !seen.has(e.to)) { seen.add(e.to); grew = true; } }
-    return g.nodes.filter(n => seen.has(n.id));
+    const g = graph(doc), source = id(sceneId);
+    if (!g.nodes.some(n => n.id === source)) return [];
+    const reached = downstream(g)(source);
+    return g.nodes.filter(n => reached.has(n.id));
+  }
+  function revisionImpact(doc, packet) {
+    const g = graph(doc), trace = downstream(g);
+    return packet.sceneChanges.map(change => {
+      // A removed heading is still a known source in the issued baseline.
+      // Follow its surviving links without treating other dangling IDs as nodes.
+      const reached = trace(change.sceneId);
+      const links = g.nodes.filter(n => n.id !== change.sceneId && reached.has(n.id)).map(n => ({
+        id:n.id, title:n.title, kind:n.kind, from:reached.get(n.id),
+        via:reached.get(n.id) === change.sceneId ? 'direct' : 'indirect',
+      }));
+      return { ...change, links };
+    });
   }
   function acknowledge(doc, nodeId) { return change(doc, (s, next) => { const n = [...s.nodes,...s.shots].find(n => n.id === nodeId); if (!n) throw new Error('Item missing.'); n.baseline = sceneSignature(next,n.sceneId); }); }
   return { id, data, change, remove, lane, timeline, sceneRows, fact, continuity, arc, captureBranch, branchDocument, editBranch,
-    previewBranch, mergeBranch, pacing, media, shot, animatic, rehearsal, recording, node, graph, link, impact, acknowledge, MEDIA_BUDGET };
+    previewBranch, mergeBranch, pacing, media, shot, animatic, rehearsal, recording, node, graph, link, impact, revisionImpact, acknowledge, MEDIA_BUDGET };
 });

@@ -2,6 +2,20 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const M=require('../js/model'),P=require('../js/pagination'),T=require('../js/production-tools');
 const X=require('../js/fdx');
+test('review copies keep issued labels without transferring the working file or private annotations', () => {
+  const d = T.lock(fixture());
+  d.paragraphs.splice(4, 0, M.makeParagraph('Scene Heading', 'EXT. INSERT - DAY'));
+  d.paragraphs[0].scene.title = 'Private outline';
+  d.paragraphs[1].image = 'Private image';
+  d.macros = [{ name: 'Private macro', text: 'Private script' }];
+  d.headerFooter.headerText = 'Private header';
+  d.sourceFingerprint = 'Private source';
+  const before = JSON.stringify(d);
+  const review = T.reviewCopy(d);
+  assert.deepEqual(M.getScenes(review).map(s => s.number), ['1','1A','2','3']);
+  assert.doesNotMatch(JSON.stringify(T.invite(d, 'reader').packet), /Private/);
+  assert.equal(JSON.stringify(d), before);
+});
 function fixture(){const d=M.blankDocument();d.titlePage.enabled=false;d.paragraphs=[];for(let i=1;i<=3;i++){const p=M.makeParagraph('Scene Heading',`INT. ROOM ${i} - DAY`);p.pageBreakBefore=i>1;d.paragraphs.push(p,M.makeParagraph('Action',`Unique action on issued page ${i}.`),M.makeParagraph('Character','MARA'),M.makeParagraph('Dialogue',`Line ${i} goes here.`));}return d;}
 test('25: issued pages remain identical, overflow gets A/B, later pages stay fixed, and deletions become omitted',()=>{
   const doc=T.lock(fixture()),layout=P.layout(doc);assert.deepEqual(layout.pages.map(p=>p.label),['1','2','3']);assert.equal(T.revisions(doc).pages.length,0);

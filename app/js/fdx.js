@@ -1106,7 +1106,7 @@
     // Imported paragraphs retain the original paragraph attribute. An unchanged
     // model revision is a summary of the source runs, not a new whole-paragraph mark.
     const writeParagraph = (paragraph, indent) => serializeParagraph(paragraph, indent, sceneByParagraph.get(paragraph.id),
-      paragraph.wholeParagraphRevision || sourceRevisions.get(paragraph.id) !== paragraph.revision ? paragraph.revision : null);
+      paragraph.wholeParagraphRevision || (!options.review && sourceRevisions.get(paragraph.id) !== paragraph.revision) ? paragraph.revision : null);
     const paragraphs = [];
     let index = 0;
     while (index < normalized.paragraphs.length) {
@@ -1189,7 +1189,7 @@
       ...sceneNumberOptions,
       `  <TargetScriptLength>${Math.max(1, Number(normalized.settings.targetPages) || 120)}</TargetScriptLength>`,
       '  <TextState Scaling="100" Selection="0,0" ShowInvisibles="No"/>',
-      ...serializeAzkriptData(normalized),
+      ...(options.review ? [] : serializeAzkriptData(normalized)),
       elementSettings,
       "</FinalDraft>",
       "",
@@ -1857,6 +1857,70 @@
     return FDModel.normalizeDocument(normalized);
   }
 
+  // Build review documents from the fields we intend to share. In particular,
+  // imported run attributes and element definitions can carry arbitrary XML.
+  function reviewCopy(doc, redacted = false) {
+    const pick = (source, keys) => Object.fromEntries(keys.filter(k => source[k] !== undefined).map(k => [k, source[k]]));
+    const numbers = new Map(FDModel.getScenes(doc).map(scene => [scene.id, scene.number]));
+    const elements = Object.fromEntries(Object.entries(doc.elements).map(([type, spec]) => [type,
+      pick(spec, ['align','left','right','first','before','style','font','fontSize','spacing','leading','startsNewPage','next','tab'])]));
+    const runFields = ['Font','Size','Color','Background'];
+    if (!redacted) runFields.push('RevisionID');
+    // The editor stores the highest mark on the paragraph. Only the native
+    // paragraph attribute tells us what a run without its own mark inherits.
+    const sourceMarks = new Map();
+    if (!redacted && doc.sourceFDX?.paragraphBindings) {
+      const source = flatBody(firstChild(parseRoot(doc.sourceFDX.xml), 'content'));
+      source.forEach((node, i) => sourceMarks.set(doc.sourceFDX.paragraphBindings[i], {
+        highest:parseParagraphRevision(node), inherited:node.getAttribute('RevisionID'),
+      }));
+    }
+    const paragraphs = doc.paragraphs.map(p => {
+      const row = pick(p, ['type','dualGroup','dualSide', ...Object.keys(PARAGRAPH_FORMAT_ATTRS)]);
+      if (!redacted) row.id = p.id;
+      if (p.scene) row.scene = { number: numbers.get(p.id), omit: p.scene.omit, color: p.scene.color };
+      const source = sourceMarks.get(p.id);
+      const reassigned = p.wholeParagraphRevision || (source && p.revision !== source.highest);
+      const runs = htmlToRuns(p.html).map(run => {
+        const attrs = pick(run.attrs || {}, runFields);
+        if (run.nodeType === 'DynamicLabel') attrs.Type = run.attrs?.Type;
+        if (reassigned) delete attrs.RevisionID;
+        else if (source?.inherited) attrs.RevisionID ??= source.inherited;
+        return { ...run, attrs };
+      });
+      if (!redacted && p.revision) {
+        row.revision = p.revision;
+        row.wholeParagraphRevision = reassigned || (!source && !runs.some(run => run.attrs.RevisionID !== undefined));
+      }
+      row.html = runsToHtml(runs);
+      return row;
+    });
+    return FDModel.normalizeDocument({
+      documentId: FDModel.uid('review'), elements, paragraphs,
+      page: pick(doc.page, ['width','height','top','bottom','left','right']),
+      settings: pick(doc.settings, ['sceneNumbers','sceneNumberSide','pageNumbers','showMore','smartQuotes','targetPages']),
+      ...(redacted ? { titlePage: {enabled:false} } : {
+        title:doc.title, author:doc.author, revision:doc.revision,
+        titlePage:pick(doc.titlePage, ['enabled','title','author','credit','contact','notes','source','draftDate']),
+      }),
+    });
+  }
+
+  function serializeReview(doc, redacted = false) {
+    const copy = reviewCopy(doc, redacted);
+    const xml = serializeGenerated(copy, {review:true});
+    const reopened = parse(xml);
+    if (doc.paragraphs.length !== reopened.paragraphs.length || doc.paragraphs.some((p, i) =>
+      p.type !== reopened.paragraphs[i].type || FDModel.paragraphText(p) !== FDModel.paragraphText(reopened.paragraphs[i]))) {
+      throw new Error('Review export stopped because the screenplay text or element types changed.');
+    }
+    const scenes = FDModel.getScenes(reopened);
+    if (FDModel.getScenes(doc).some((scene, i) => scene.number !== scenes[i].number || scene.omit !== scenes[i].omit)) {
+      throw new Error('Review export stopped because scene numbers or omissions changed.');
+    }
+    return xml;
+  }
+
   function serialize(doc, options = {}) {
     const normalized = FDModel.normalizeDocument(doc);
     if(Object.keys(normalized.production?.sceneNumbers||{}).length){
@@ -1908,6 +1972,8 @@
     runsToHtml,
     parse,
     serialize,
+    reviewCopy,
+    serializeReview,
     compatibility,
     exchangeStructure,
     nativeMetadata,

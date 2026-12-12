@@ -25,6 +25,19 @@ async function walk(folder) {
       const read = xml => new DOMParser().parseFromString(xml, 'application/xml');
       const serial = node => new XMLSerializer().serializeToString(node);
       const original = read(xml), doc = FDX.parse(xml);
+      const share = FDX.parse(xml);
+      share.title = 'Private title';
+      share.titlePage = { enabled:true, title:share.title, author:'Private author', contact:'Private address' };
+      const clean = FDX.serializeReview(share);
+      const redacted = FDX.serializeReview(share, true);
+      for (const copy of [clean, redacted]) {
+        if (/AzkriptData|ScriptNote|TagNumber|TagData|future:Flag|FutureVendor|CONFIDENTIAL|A lab|Custom="keep"/.test(copy))
+          throw new Error('Private XML survived in review copy');
+        if (FDX.parse(copy).paragraphs.map(FDModel.paragraphText).join('\n') !== share.paragraphs.map(FDModel.paragraphText).join('\n'))
+          throw new Error('Review copy changed screenplay text');
+      }
+      if (!clean.includes('Private address') || !clean.includes('Custom Pass') || /Private|Custom Pass|<TitlePage|RevisionID="13"|d242ec24/.test(redacted))
+        throw new Error('Review preset metadata mismatch');
       const spec = FDModel.elementSpec('Lyrics', doc);
       const source = doc.sourceFDX;
       const normalized = FDModel.normalizeDocument(doc), cloned = FDModel.cloneDocument(doc);
@@ -281,6 +294,19 @@ async function walk(folder) {
       checks.deliberateRevisionChangeAppliesToWholeParagraph = reassigned.getAttribute('RevisionID') === '14' &&
         [...reassigned.querySelectorAll('Text')].every(run => run.getAttribute('RevisionID') === '14');
       const inheritedDoc = FDX.parse(screenplay('<Paragraph Type="Action" RevisionID="13"><Text>Before.</Text></Paragraph>'));
+      const mixedMarks = FDX.parse(screenplay('<Paragraph Type="Action" RevisionID="11"><Text>Inherited.</Text><Text RevisionID="13">Marked.</Text><Text RevisionID="0">Plain.</Text></Paragraph>'));
+      const reviewRuns = [...read(FDX.serializeReview(mixedMarks)).querySelectorAll('Content > Paragraph > Text')];
+      checks.cleanCopyPreservesInheritedAndExplicitMarks = reviewRuns.map(run => run.getAttribute('RevisionID') ?? run.parentElement.getAttribute('RevisionID')).join(',') === '11,13,0';
+      const cleanReassigned = read(FDX.serializeReview(nativeRunDoc)).querySelectorAll('Content > Paragraph > Text');
+      checks.cleanCopyKeepsReassignedMarks = [...cleanReassigned].every(run => run.getAttribute('RevisionID') === '14');
+      nativeRunDoc.paragraphs[0].revision = null;
+      checks.cleanCopyKeepsClearedMarks = !read(FDX.serializeReview(nativeRunDoc)).querySelector('Content > Paragraph > Text[RevisionID]');
+      const issued = FDProduction.lock(FDModel.blankDocument());
+      issued.paragraphs.push(FDModel.makeParagraph('Scene Heading', 'INT. INSERT - DAY', {scene:{omit:true}}));
+      checks.reviewPreservesIssuedInsertAndOmission = [true,false].every(redact => {
+        const insert = FDModel.getScenes(FDX.parse(FDX.serializeReview(issued, redact)))[1];
+        return insert.number === '1A' && insert.omit;
+      });
       inheritedDoc.paragraphs[0].html = 'After.';
       const inherited = read(FDX.serialize(inheritedDoc)).querySelector('Content > Paragraph');
       checks.editingInheritingTextKeepsTheNativeParagraphRevision = inherited.getAttribute('RevisionID') === '13' &&
@@ -296,6 +322,11 @@ async function walk(folder) {
       const reformattedNumbers = numericFormat.replace('Spacing="1.0"', 'Spacing="1"').replace('Size="12.00"', 'Size="12"');
       checks.vendorScreenplayComparisonNormalizesNumericFormatting = FDXExchange.compareScreenplay(FDX.parse(numericFormat), FDX.parse(reformattedNumbers))
         .every(check => check.retained);
+      const many = FDXExchange.compareFiles(withIds, screenplay(...Array.from({length:105}, (_,i) => scene('EXT. SECRET ' + i, '&lt;script&gt;alert(1)&lt;/script&gt;', String(i+300)))));
+      const summary = FDXReports.comparison(many, false);
+      checks.allEventsRedacted = summary.events.length === 107 && !/SECRET|alert|LAB/.test(JSON.stringify(summary));
+      const html = FDXReports.render(FDXReports.comparison(many, true), 'html');
+      checks.safeStandaloneReport = html.includes('EXT. SECRET 104') && html.includes('&lt;script&gt;') && !html.includes('<script>');
       return { checks, compatibility: FDX.compatibility(doc), output };
     }, fixture);
     assert.deepEqual(Object.entries(result.checks).filter(([, ok]) => !ok), []);
@@ -314,6 +345,23 @@ async function walk(folder) {
     });
     const feedback = page.locator('summary').filter({ hasText: 'FDX handoff feedback' });
     const preview = page.getByLabel('Handoff preview');
+    const download = async name => {
+      const pending = page.waitForEvent('download');
+      await page.getByRole('button', { name, exact:true }).click();
+      const file = await pending;
+      return fs.readFile(await file.path(), 'utf8');
+    };
+    const reportDownload = async format => {
+      await page.getByLabel('Report format').selectOption(format);
+      return download('Export report');
+    };
+    const report = JSON.parse(await reportDownload('json'));
+    assert.equal(report.kind, 'fdx-review');
+    assert.ok(report.checks.length >= 6);
+    assert.equal(report.contents, undefined);
+    assert.match(await download('Export archive'), /<AzkriptData/);
+    assert.doesNotMatch(await download('Export redacted FDX'), /<TitlePage|<AzkriptData/);
+    assert.deepEqual(await currentDraft(), live);
     await feedback.click({ timeout: 3000 });
     await page.getByRole('button', { name: 'Copy handoff feedback' }).click();
     assert.deepEqual(await page.evaluate(() => window.feedbackCopies), []);
@@ -330,6 +378,12 @@ async function walk(folder) {
     await page.waitForFunction(() => document.querySelector('#fdxCompareStatus').textContent.includes('1 changed'));
     assert.deepEqual(await currentDraft(), live, 'comparison does not replace or edit the active screenplay');
     assert.match(await page.locator('#fdxCompareResults').innerText(), /INT\. LAB - DAWN/);
+    const comparison = JSON.parse(await reportDownload('json'));
+    assert.equal(comparison.counts.changed, 1);
+    assert.doesNotMatch(JSON.stringify(comparison), /LAB|earlier\.fdx|later\.fdx|native note/);
+    await page.getByLabel('Include scene headings').check();
+    assert.match(await reportDownload('txt'), /INT\. LAB - DAWN/);
+    assert.match(await reportDownload('html'), /INT\. LAB - NIGHT/);
     await feedback.click();
     await page.getByLabel('Which file').selectOption({ label: 'Real draft from another editor' });
     await page.getByLabel('What did you do').selectOption({ label: 'Sent it unchanged' });
@@ -349,6 +403,7 @@ async function walk(folder) {
     await page.getByRole('button', { name: 'Open issue tracker' }).click();
     assert.deepEqual(await page.evaluate(() => window.feedbackLinks), ['https://github.com/darrenprx/azkript/issues/new/choose']);
     await page.getByLabel('Later FDX').setInputFiles([]);
+    assert.equal(await page.getByLabel('Report format').count(), 0);
     assert.equal(await preview.count(), 0);
     assert.deepEqual(await currentDraft(), live);
     console.log('PASS: handoff feedback copies only the preview and resets on file change');

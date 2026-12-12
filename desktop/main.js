@@ -439,6 +439,8 @@ async function saveDocument(payload = {}) {
     fdx: { name: "Azkript Screenplay", extensions: ["fdx"] },
     fdxt: { name: "Azkript Template", extensions: ["fdxt"] },
     txt: { name: "Plain Text", extensions: ["txt"] },
+    json: { name: "JSON Report", extensions: ["json"] },
+    html: { name: "HTML Report", extensions: ["html"] },
   };
   const exportFormat = Object.hasOwn(exportFormats, payload.exportFormat) ? exportFormats[payload.exportFormat] : null;
   const extension = exportFormat?.extensions[0] || "fdx";

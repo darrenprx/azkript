@@ -25,7 +25,7 @@ const root = path.resolve(__dirname, "..");
 const STRICT = process.argv.includes("--strict");
 const JSON_OUT = process.argv.includes("--json");
 
-const CSS_FILES = ["app/styles.css", "app/styles-desktop.css", "app/styles-ribbon.css"];
+const CSS_FILES = ["app/styles.css", "app/styles-desktop.css", "app/styles-ribbon.css", "app/styles-workspace.css", "app/styles-story.css"];
 const RENDERER = "app/js/renderer";
 const JS_FILES = ["app/js/model.js", "app/js/fdx.js", "app/js/pagination.js",
   ...fs.readdirSync(path.join(root, RENDERER)).filter(file => file.endsWith(".js")).map(file => `${RENDERER}/${file}`)];

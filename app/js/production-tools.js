@@ -35,6 +35,44 @@
     const next=clone(doc),snapshot=clone(doc);snapshot.sourceFDX=null;snapshot.story={};snapshot.production={lock:next.production.lock,sceneNumbers:next.production.sceneNumbers};
     next.production.revisionBaseline={document:snapshot,createdAt:new Date().toISOString()};return next;
   }
+  function revisionScenes(doc, layout) {
+    const pages = new Map();
+    for (const page of layout.pages.filter(p => p.kind === 'script')) {
+      for (const block of P.pageParagraphs(page)) {
+        const id = key(block.paragraph);
+        if (!pages.has(id)) pages.set(id, []);
+        pages.get(id).push(label(page));
+      }
+    }
+    return new Map(M.getScenes(doc).map(scene => {
+      const rows = doc.paragraphs.slice(scene.startIndex, scene.endIndex);
+      const tags = rows.map(p => (p.tags || []).map(tag => tag.category + ' · ' + tag.label).sort());
+      return [key(scene), {
+        info: { number:scene.number, heading:scene.heading, omitted:!!scene.omit,
+          pages:[...new Set(rows.flatMap(p => pages.get(key(p)) || []))], tags:[...new Set(tags.flat())] },
+        script: JSON.stringify(rows.map(p => [p.type, text(p)])),
+        breakdown: JSON.stringify(rows.flatMap((p, i) => tags[i].map(tag => [key(p), tag]))),
+      }];
+    }));
+  }
+  function sceneChanges(issued, before, doc, after) {
+    const old = revisionScenes(issued, before), current = revisionScenes(doc, after);
+    const result = [];
+    for (const sceneId of new Set([...current.keys(), ...old.keys()])) {
+      const a = old.get(sceneId), b = current.get(sceneId);
+      const changes = [];
+      if (!a) changes.push('Added');
+      else if (!b) changes.push('Removed');
+      else {
+        if (a.info.omitted !== b.info.omitted) changes.push(b.info.omitted ? 'Omitted' : 'Restored');
+        if (a.info.number !== b.info.number) changes.push('Renumbered');
+        if (a.script !== b.script) changes.push('Screenplay');
+        if (a.breakdown !== b.breakdown) changes.push('Breakdown');
+      }
+      if (changes.length) result.push({sceneId, changes, before:a?.info || null, after:b?.info || null});
+    }
+    return result;
+  }
   function revisions(doc,options){
     const baseline=doc.production?.revisionBaseline?.document||doc.production?.baseline;if(!baseline)throw new Error('Issue a locked baseline before creating revision packets.');
     const issued={...baseline,production:{lock:doc.production.lock,sceneNumbers:baseline.production?.sceneNumbers}};
@@ -50,7 +88,7 @@
     const order=s=>{const[,base,suffix]=s.match(/^(\d+)([A-Z]*)$/)||[];let n=0;for(const c of suffix||'')n=n*26+c.charCodeAt(0)-64;return [Number(base)||0,n];};
     const packet=[...changed,...notices].sort((a,b)=>{const x=order(label(a)),y=order(label(b));return x[0]-y[0]||x[1]-y[1];});
     const rows=packet.map(p=>({page:label(p),omitted:!!p.omitted,scenes:[...new Set(P.pageParagraphs(p).map(b=>M.getSceneForParagraph(doc,b.paragraph.id)?.number).filter(Boolean))]}));
-    return {pages:packet,rows,removedPages:missing,counts,summary:`Revision packet: ${doc.title}\nIssued: ${doc.production.revisionBaseline?.createdAt||doc.production.issuedAt}\nChanged pages: ${rows.map(r=>r.page+(r.omitted?' (OMITTED)':'')).join(', ')||'none'}\nWithdrawn insertion pages: ${missing.join(', ')||'none'}\n${rows.map(r=>`Page ${r.page}: scenes ${r.scenes.join(', ')||'none'}`).join('\n')}\nParagraph changes: ${JSON.stringify(counts)}`};
+    return {pages:packet,rows,sceneChanges:sceneChanges(issued,before,doc,after),removedPages:missing,counts,summary:`Revision packet: ${doc.title}\nIssued: ${doc.production.revisionBaseline?.createdAt||doc.production.issuedAt}\nChanged pages: ${rows.map(r=>r.page+(r.omitted?' (OMITTED)':'')).join(', ')||'none'}\nWithdrawn insertion pages: ${missing.join(', ')||'none'}\n${rows.map(r=>`Page ${r.page}: scenes ${r.scenes.join(', ')||'none'}`).join('\n')}\nParagraph changes: ${JSON.stringify(counts)}`};
   }
   const categories=['cast','props','costumes','locations','vehicles','effects'];
   function tag(doc,paragraphId,category,name){
@@ -366,7 +404,7 @@
   function fingerprint(doc){doc=M.normalizeDocument(doc);const scenes=new Map(M.getScenes(doc).map(s=>[key(s.id),s]));return JSON.stringify(stable({paragraphs:doc.paragraphs.map(p=>{const s=paragraphSignature(p),scene=scenes.get(key(p));if(scene)s.scene={...s.scene,color:scene.color,number:scene.number};return s;}),title:doc.title,author:doc.author,page:doc.page,titlePage:doc.titlePage,revision:doc.revision,headerFooter:doc.headerFooter,settings:doc.settings,elements:elementSignatures(doc),watermark:doc.watermark,nativeMetadata:doc.nativeMetadata,sceneNumbers:Object.keys(doc.production.sceneNumbers||{}).length?Object.fromEntries([...scenes.values()].map(s=>[key(s.id),s.number])):{}}));}
   function approve(doc,author,role){if(!['owner','approver'].includes(role))throw new Error('Choose an approver or owner role.');if(!author.trim())throw new Error('Enter an approver name.');const next=clone(doc);next.production.review||={comments:[]};if(next.production.review.comments.some(c=>!c.resolved))throw new Error('Resolve open comments before approving.');next.production.review.approval={author:author.trim(),createdAt:new Date().toISOString(),fingerprint:fingerprint(next)};return next;}
   function approvalValid(doc){return doc.production?.review?.approval?.fingerprint===fingerprint(doc);}
-  function reviewCopy(doc){const next=clone(doc);next.documentId=M.toUuid(M.uid('review'));next.sourceFDX=null;next.nativeMetadata=[];next.workspaceNotes=[];next.story={};next.bookmarks=[];next.cast={};next.beats=[];next.production={};for(const p of next.paragraphs){delete p.note;p.tags=[];delete p.alts;delete p.trackedOriginal;if(p.scene){p.scene.notes='';p.scene.synopsis='';}}return next;}
+  const reviewCopy = X.reviewCopy;
   function invite(doc,role){
     if(!['reader','commenter','approver'].includes(role))throw new Error('Invalid review permission.');
     const next=clone(doc);next.production.review||={comments:[]};next.production.review.invitations||=[];

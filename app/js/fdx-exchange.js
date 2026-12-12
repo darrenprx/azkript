@@ -250,7 +250,7 @@
       counts: { changed: 0, added: 0, removed: 0, ambiguous: 0 }, events: [] };
     const append = (kind, event) => {
       result.counts[kind]++;
-      if (result.events.length < 100) result.events.push({ kind, ...event });
+      result.events.push({ kind, ...event });
     };
     const sceneSignature = scene => [scene.body, scene.number, scene.omitted,
       scene.rows.map(row => [paragraphFormat(row.paragraph), paragraphRevision(row.paragraph), row.paragraph.note])];

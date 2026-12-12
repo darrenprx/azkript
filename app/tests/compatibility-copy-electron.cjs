@@ -41,10 +41,32 @@ const { _electron } = require(path.join(root, 'node_modules/playwright-core'));
     await page.getByRole('heading', { name: 'Compatibility review', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Compare FDX files', exact: true }).click();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
+    const exportTo = async (button, name) => {
+      const target = path.join(temp, name);
+      await app.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async () => ({ canceled:false, filePath });
+      }, target);
+      await page.getByRole('button', { name:button, exact:true }).click();
+      await page.getByText(name + ' written to disk.', {exact:true}).waitFor({timeout:5000});
+      return fs.readFile(target, 'utf8');
+    };
+    assert.doesNotMatch(await exportTo('Export redacted FDX', 'redacted.fdx'), /AzkriptData|<TitlePage|Custom Pass|CONFIDENTIAL/);
+    await page.getByLabel('Report format').selectOption('json');
+    const report = JSON.parse(await exportTo('Export report', 'review.json'));
+    assert.ok(report.findings.some(item => item.code === 'opaque-xml-changed'));
+    assert.doesNotMatch(JSON.stringify(report), /future:Flag|Production Draft|INT\. LAB/);
+    await page.getByLabel('Report format').selectOption('html');
+    await page.getByLabel('Include detailed messages').check();
+    assert.match(await exportTo('Export report', 'review.html'), /future:Flag/);
+    const archive = await exportTo('Export archive', 'archive.fdx');
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({canceled:false, filePath});
+    }, exported);
     await page.getByRole('button', { name: 'Export a copy', exact: true }).click({ timeout: 5000 });
-    await page.getByText('File saved', { exact: true }).waitFor({ timeout: 5000 });
+    await page.getByText('Production Draft export.fdx written to disk.', { exact: true }).waitFor({ timeout: 5000 });
     await page.locator('#appDialog').waitFor({ state: 'hidden' });
     const exportedBytes = await fs.readFile(exported, 'utf8');
+    assert.equal(archive, exportedBytes);
     assert.doesNotMatch(exportedBytes, /future:Flag=/);
     assert.equal(await page.locator('body').evaluate(body => body.classList.contains('is-dirty')), true);
     assert.equal(await fs.readFile(original, 'utf8'), contents);

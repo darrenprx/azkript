@@ -52,6 +52,7 @@
       ...common, desktop: shared.desktop, editorState: slices.editorState,
       layoutOptions: pageActions.layoutOptions,
       exportPDF: pageActions.exportPDF, runPreflight: pageActions.runPreflight,
+      exportReviewFDX: fileActions.exportReviewFDX, saveTextFile: fileActions.saveTextFile,
       confirmDiscard: fileActions.confirmDiscard,
       loadDocument: fileActions.loadDocument, markDirty: fileActions.markDirty,
       openTableRead: () => speechActions.openReadDock(true),

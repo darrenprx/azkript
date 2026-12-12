@@ -30,7 +30,7 @@ const test = require("node:test");
 const root = path.resolve(__dirname, "..", "..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
-const CSS_FILES = ["app/styles.css", "app/styles-desktop.css", "app/styles-ribbon.css"];
+const CSS_FILES = ["app/styles.css", "app/styles-desktop.css", "app/styles-ribbon.css", "app/styles-workspace.css", "app/styles-story.css"];
 const rendererPath = "app/js/renderer";
 const js = fs.readdirSync(path.join(root, rendererPath)).filter(file => file.endsWith(".js"))
   .map(file => read(`${rendererPath}/${file}`)).join("\n");

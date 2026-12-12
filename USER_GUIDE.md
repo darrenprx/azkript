@@ -92,6 +92,19 @@ location and shot reports have separate text exports. PDF export runs preflight
 for text coverage, rendered overflow, geometry, requested fonts and revision
 colors. Font substitution is reported as a warning.
 
+Open **Production and handoff → Revision PDF packet → Production impact**
+to compare scenes with the last recorded baseline. Expand a row to see earlier
+and current scene numbers, page labels, breakdown tags and linked items. A tag
+can change even when no printed page changes. **Export production impact**
+writes these rows to JSON, including headings and item names. It leaves out
+dialogue, action text and media.
+
+The report matches scene IDs and follows current Story Studio dependencies.
+An indirect item is reachable through another link. A deleted scene can still
+have links, and a replacement heading with a new ID can appear as a removal
+and an addition. Review the suggested follow-ups before recording the next
+baseline. Formatting alone does not trigger a scene warning.
+
 Choose **File → Export → Fountain (.fountain)** to download the draft.
 For import, open **Production and handoff → Fountain and text exchange**.
 The preview shows inferred elements and warns when it omits outline or
@@ -158,6 +171,17 @@ changes unmodeled XML can also prompt this review during a normal save.
 If the review appears during **Export FDX**, **Export a copy** writes the
 reviewed bytes and leaves the open draft and its unsaved changes in place.
 
+The three separate FDX exports leave the open draft and save destination intact.
+
+| Export | What the recipient gets |
+| --- | --- |
+| **Export archive** | The current outgoing FDX checked above, including retained source XML and any Azkript data. Check the warnings for changes to the original. |
+| **Export clean review FDX** | A regenerated screenplay with the title page, including contact details and title-page notes, visible scene numbers, omissions and revision marks. It excludes ScriptNotes, workspace data, tags, media, custom headers, the production lock and unmodeled XML. Layout may change. |
+| **Export redacted FDX** | A clean copy with a generic filename and title, fresh paragraph IDs, no title page and no original revision marks or history. |
+
+All three keep screenplay text, including omitted scenes. Check for identifying
+details in the script before sharing a redacted copy.
+
 Press **Ctrl+Shift+N** to view or edit the note on the current paragraph.
 Azkript shows a document-level ScriptNote on the paragraph where its range
 starts. When several imported notes share that paragraph, you can read them
@@ -171,6 +195,14 @@ metadata changes. Unique exact scene content takes priority over paragraph IDs,
 with unique scene headings as a fallback. Repeated headings with insufficient
 evidence are shown as uncertain matches. Both files and the current draft stay
 intact.
+
+Use **Export report** in Compatibility review or below a successful comparison
+to save plain text, standalone HTML or JSON. Reports include findings beyond
+the on-screen limit. The default summary includes finding codes and excludes
+scene headings, excerpts and detailed messages. Enable details to include
+those fields. The comparison excerpts show up to four paragraphs per side,
+with up to 240 characters each. Reports omit file paths, raw XML and feedback
+form answers. Check detailed messages and excerpts for private information.
 
 ### FDX handoff feedback
 

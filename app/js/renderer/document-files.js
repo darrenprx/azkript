@@ -1046,11 +1046,38 @@ window.AzkriptRenderer.fileActions = function ({
       }));
     } catch (error) { modalActions.toast("Version history unavailable", error.message, "error"); }
   }
+  function addReportExport(container, buildReport, isComparison) {
+    const report = document.createElement("section");
+    report.innerHTML = `<h3>Export report</h3>
+      <label class="field"><span>Report format</span><select class="input">
+        <option value="txt">Plain text</option><option value="html">HTML</option><option value="json">JSON</option>
+      </select></label>
+      <label><input type="checkbox"> Include ${isComparison ? "scene headings, short excerpts and " : ""}detailed messages that may contain private information</label>
+      <p>All findings are included. The summary uses finding codes only.</p>
+      <button class="btn" type="button">Export report</button>`;
+    report.querySelector("button").onclick = () => {
+      const format = report.querySelector("select").value;
+      const result = buildReport(report.querySelector("input").checked);
+      if (!result) return;
+      const mime = { txt: "text/plain", html: "text/html", json: "application/json" };
+      return saveTextFile(FDXReports.render(result, format), result.kind + "." + format, mime[format] + ";charset=utf-8");
+    };
+    container.append(report);
+  }
+  async function exportReviewFDX(redacted = false) {
+    try {
+      const xml = FDX.serializeReview(documentSession.doc, redacted);
+      return await saveTextFile(xml, redacted ? "screenplay-redacted.fdx" : ribbonActions.ribbonFileName("review.fdx"), "application/xml;charset=utf-8");
+    } catch (error) {
+      modalActions.toast("Review export failed", error.message, "error");
+    }
+  }
   function openCompatibilityInspector(contents, { exportCopy = false } = {}) {
     const doc = documentSession.doc;
     const info = FDX.compatibility(doc);
     const generation = documentSession.generation, version = documentSession.editVersion;
     const reopenReview = () => openCompatibilityInspector(undefined, { exportCopy });
+    const current = () => generation === documentSession.generation && version === documentSession.editVersion;
     let review, problem;
     try { review = FDXExchange.reviewOutput(doc, typeof contents === "string" ? contents : undefined, lastWrittenFDX || doc.sourceFDX); }
     catch (error) { problem = error.message; }
@@ -1065,6 +1092,15 @@ window.AzkriptRenderer.fileActions = function ({
         ${info.risks.map(risk => `<div class="dialog-note">${escapeHtml(risk.message)}</div>`).join("")}
         ${review?.hasAzkriptData ? '<div class="dialog-note">This copy contains Azkript-specific data. It can include private notes and media, and other editors may discard it.</div>' : ""}
         ${review ? `<h3>Round-trip checks in Azkript</h3><ul>${review.checked.map(item => `<li>${escapeHtml(item.label)} · ${item.retained ? "Retained" : "Different"}</li>`).join("")}</ul>` : ""}
+        <h3>Export a separate FDX</h3>
+        ${review ? '<p>Archive uses the reviewed file above, including retained XML and any private app data.</p>' : ""}
+        <p>Clean review keeps the screenplay, title page (including contact details), scene numbers and revision marks. It drops ScriptNotes, media, production data, custom headers and unmodeled XML.</p>
+        <p>Redacted also removes the title, title page and revision history. Check the script itself for identifying text, including omitted scenes.</p>
+        <div class="workspace-actions">
+          ${review ? '<button type="button" class="btn" id="fdxArchive">Export archive</button>' : ""}
+          <button type="button" class="btn" id="fdxClean">Export clean review FDX</button>
+          <button type="button" class="btn" id="fdxRedacted">Export redacted FDX</button>
+        </div>
         <details class="safety-details"><summary>Document identity and source details</summary>
           <dl class="safety-facts"><dt>Document ID</dt><dd>${escapeHtml(doc.documentId || "")}</dd>
           <dt>Source fingerprint</dt><dd>${escapeHtml(doc.sourceFingerprint || "New document")}</dd></dl></details>`,
@@ -1072,13 +1108,24 @@ window.AzkriptRenderer.fileActions = function ({
         { label: "Edit native metadata", onClick: openNativeMetadataEditor },
         { label: "Compare FDX files", onClick: () => openFDXComparison(reopenReview) },
         ...(review ? [{ label: exportCopy ? "Export a copy" : "Save a copy", onClick: () => {
-          if (generation !== documentSession.generation || version !== documentSession.editVersion) return reopenReview();
+          if (!current()) return reopenReview();
           if (isDesktop && !exportCopy) return saveDocument({ saveAs: true, reviewedOutput: { contents: review.contents, generation, version } });
           return saveTextFile(review.contents, ribbonActions.ribbonFileName("fdx"), "application/xml;charset=utf-8");
         } }] : []),
         { label: "Close", kind: "primary" },
       ],
     });
+    $("#fdxClean").onclick = () => current() ? exportReviewFDX() : reopenReview();
+    $("#fdxRedacted").onclick = () => current() ? exportReviewFDX(true) : reopenReview();
+    if (review) {
+      $("#fdxArchive").onclick = () => current()
+        ? saveTextFile(review.contents, ribbonActions.ribbonFileName("archive.fdx"), "application/xml;charset=utf-8")
+        : reopenReview();
+      addReportExport(els.dialogBody, details => {
+        if (!current()) { reopenReview(); return; }
+        return FDXReports.review(review, info.risks, details);
+      }, false);
+    }
     settingsActions.addHandoffFeedback(els.dialogBody, "Compatibility review");
   }
   function openFDXComparison(backToReview) {
@@ -1116,11 +1163,12 @@ window.AzkriptRenderer.fileActions = function ({
         const excerpt = (label, text) => text === undefined ? "" : `<p>${label}</p><pre>${escapeHtml(text || "No paragraphs in this excerpt.")}</pre>`;
         results.innerHTML = `${report.metadataChanged.length ? `<p>Document fields changed</p><ul>${report.metadataChanged.map(label => `<li>${escapeHtml(label)}</li>`).join("")}</ul>` : ""}
           ${issueMarkup("Earlier file findings", report.beforeIssues)}${issueMarkup("Later file findings", report.afterIssues)}
-          ${report.events.map(event => `<details class="safety-details"><summary>${descriptions[event.kind]} · ${escapeHtml(event.label)}</summary>
+          ${report.events.slice(0, 100).map(event => `<details class="safety-details"><summary>${descriptions[event.kind]} · ${escapeHtml(event.label)}</summary>
             ${event.match ? `<p>Matched by ${escapeHtml(event.match.toLowerCase())} · ${escapeHtml(event.changes.join(", "))}</p>` : ""}
             ${event.kind === "ambiguous" ? "<p>Multiple scenes share this heading. Their identities could not be matched reliably.</p>" : ""}
             <div class="text-diff">${excerpt("Earlier excerpt", event.beforeText)}${excerpt("Later excerpt", event.afterText)}</div></details>`).join("")}
-          ${total > report.events.length ? `<p>Showing ${report.events.length} of ${total} findings.</p>` : ""}`;
+          ${total > 100 ? `<p>Showing 100 of ${total} findings. Export the report for all findings.</p>` : ""}`;
+        addReportExport(results, details => FDXReports.comparison(report, details), true);
       } catch (error) {
         if (!stillCurrent()) return;
         status.textContent = error.message || "The FDX files could not be compared.";
@@ -1269,6 +1317,8 @@ window.AzkriptRenderer.fileActions = function ({
     confirmDiscard,
     exportBeatBoard,
     exportFDX,
+    exportReviewFDX,
+    saveTextFile,
     handleOpenDocument,
     loadDocument,
     loadInitial,

@@ -3,6 +3,46 @@ const {test}=require('node:test'), assert=require('node:assert/strict');
 const M=require('../js/model'),T=require('../js/story-tools'),P=require('../js/production-tools'),W=require('../js/writing-tools');
 function fixture(){const d=M.blankDocument();d.titlePage.enabled=false;d.paragraphs=[];for(let i=1;i<=3;i++)d.paragraphs.push(M.makeParagraph('Scene Heading',`INT. ROOM ${i} - DAY`),M.makeParagraph('Action',`A key is on table ${i}.`),M.makeParagraph('Character',i===2?'SAM':'MARA'),M.makeParagraph('Dialogue',`Line ${i} has a different cue.`));d.beats=[{id:'beat-one',title:'Discovery',goalPage:'12',x:24,y:24}];return M.normalizeDocument(d);}
 const scenes=d=>M.getScenes(d).map(T.id);
+test('revision impact follows explicit links once, even for deleted scenes and cyclic dependencies', () => {
+  let d = fixture();
+  const [a,b,c] = scenes(d);
+  d = T.node(d, {sceneId:a, kind:'asset', title:'Copper key'});
+  d = T.node(d, {sceneId:b, kind:'schedule', title:'Reshoot'});
+  d = T.node(d, {sceneId:c, kind:'revision', title:'Unrelated'});
+  const [key, day] = d.story.nodes;
+  d = T.link(d, {from:key.id, to:day.id});
+  d = T.link(d, {from:day.id, to:key.id});
+  d = P.tag(d, d.paragraphs[1].id, 'props', 'Table');
+  d = P.lock(d);
+  const impact = () => T.revisionImpact(d, P.revisions(d));
+  assert.deepEqual(impact(), []);
+  d.paragraphs[1].html = 'A different key.';
+  const [edit] = impact();
+  assert.deepEqual(edit.changes, ['Screenplay']);
+  assert.deepEqual(edit.links.map(l => [l.title,l.via]), [['Copper key','direct'],['Reshoot','indirect']]);
+  assert.deepEqual(edit.before.pages, ['1']);
+  assert.deepEqual(edit.after.tags, ['props · Table']);
+  assert.doesNotMatch(JSON.stringify(edit), /different key|Unrelated|baseline/);
+  d = P.revisionBaseline(d);
+  assert.deepEqual(impact(), []);
+  d.paragraphs.splice(0,4);
+  const [removed] = impact();
+  assert.deepEqual(removed.changes, ['Removed']);
+  assert.equal(removed.after, null);
+  assert.deepEqual(removed.before.tags, ['props · Table']);
+  assert.deepEqual(removed.links.map(l => l.title), ['Copper key','Reshoot']);
+});
+test('revision impact separates tag-only edits, numbering, omission and restoration', () => {
+  let d = P.lock(fixture());
+  d = P.tag(d, d.paragraphs[1].id, 'props', 'Key');
+  d.paragraphs[4].scene.number = '9A';
+  d.paragraphs[8].scene.omit = true;
+  const changes = () => T.revisionImpact(d, P.revisions(d)).map(row => row.changes);
+  assert.deepEqual(changes(), [['Breakdown'],['Renumbered'],['Omitted']]);
+  d = P.revisionBaseline(d);
+  d.paragraphs[8].scene.omit = false;
+  assert.deepEqual(changes(), [['Restored']]);
+});
 test('33: lane resize and linked spans preserve body and identity; invalid spans cannot mutate the draft',()=>{
   const original=fixture();let d=T.lane(original,{name:'A plot',height:200});const l=T.data(d).lanes[0];
   d=T.timeline(d,{laneId:l.id,sceneId:scenes(d)[0],beatId:'beat-one',start:3,end:9,goal:'Find key'});
