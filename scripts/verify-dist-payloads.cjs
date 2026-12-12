@@ -5,6 +5,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { signature } = require('../desktop/release-tools');
 const { getPath7za } = require('../node_modules/app-builder-lib/out/toolsets/7zip.js');
 const root = path.resolve(__dirname, '..');
 async function fileHash(file) {
@@ -33,8 +34,13 @@ async function memberHash(tool, archive, member) {
   const expected = Object.fromEntries(await Promise.all(members.map(async member => [member,
     await fileHash(path.join(root, 'dist/win-unpacked', member))])));
   const artifacts = [];
-  for (const name of [`Azkript-${version}-portable.exe`, `Azkript-Setup-${version}.exe`]) {
+  const setup = `Azkript-Setup-${version}.exe`;
+  for (const name of [`Azkript-${version}-portable.exe`, setup]) {
     const file = path.join(root, 'dist', name);
+    const metadata = await signature(file);
+    assert.equal(metadata.productName, 'Azkript', `${name}: incorrect product`);
+    assert.equal(metadata.productVersion, version, `${name}: incorrect version`);
+    assert.equal(metadata.originalFilename === setup, name === setup, `${name}: incorrect Setup identity`);
     const payloads = {};
     for (const member of members) {
       const result = await memberHash(tool, file, path.normalize(member));

@@ -90,10 +90,21 @@ Distribute the versioned artifacts listed in the current manifest. A local
 receipts; do not publish that directory wholesale. Bind any QA receipt to the
 current artifact hashes, and retain older evidence separately.
 
-For a signed release, configure a Windows signing identity and use the signing
-command in the README. Do not store certificates or private keys in Git. Verify
-the inner executable, both wrappers and final hashes after signing. Exercise a
-real signed upgrade and rollback before describing that path as accepted.
+## Signed Windows builds
+
+Use a current CA-issued code signing certificate with an accessible private
+key in the Windows Current User or Local Machine Personal store. Install the
+Windows SDK signing tools or set `SIGNTOOL_PATH` to the SDK's `signtool.exe`.
+Keep certificates and keys out of Git. Supply only the 40-digit hexadecimal
+thumbprint. In PowerShell, run `npm.cmd run release:sign -- THUMBPRINT`.
+
+The build requires online RFC 3161 timestamping and SHA-256 signatures.
+It checks the publisher and timestamp on the application, portable wrapper
+and Setup with SignTool and Windows Authenticode before regenerating hashes.
+The signed Setup resource must identify `Azkript-Setup-VERSION.exe`.
+Verify the final hashes from `dist/SHA256SUMS.txt` before distribution.
+Test a signed upgrade and rollback with two releases from the same pinned
+publisher before describing that path as accepted.
 
 ## Manual acceptance
 

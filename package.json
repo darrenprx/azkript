@@ -161,7 +161,12 @@
       ],
       "icon": "desktop/assets/icon.ico",
       "artifactName": "Azkript-${version}-${arch}.${ext}",
-      "signExecutable": false
+      "signExecutable": false,
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
+      }
     },
     "portable": {
       "artifactName": "Azkript-${version}-portable.${ext}",

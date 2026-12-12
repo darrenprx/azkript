@@ -26,8 +26,9 @@ Offline review packets use bearer invitations and self-reported reviewer names.
 They do not provide authenticated identity, encryption or a trusted remote audit
 trail. Share packets only with intended recipients.
 
-Signed update staging requires a configured publisher thumbprint and verifies
-the staged installer, including its embedded product and version. It never
-executes an installer automatically. Unsigned
-beta builds cannot pass this gate. A release checksum establishes file integrity
-only when obtained from a source you trust; it does not authenticate a publisher.
+Signed update staging requires a publisher thumbprint obtained independently
+of the download. Azkript checks the timestamped signature and embedded product,
+version and Setup filename, then rechecks the staged file's SHA-256.
+Unsigned betas cannot pass this gate. Azkript never runs the installer.
+The receipt records the file at verification time. Check the hash again
+if the file may have changed before installation.

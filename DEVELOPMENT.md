@@ -124,17 +124,15 @@ beta workflow runs source/workspace tests and retains those exact artifacts.
 This provides a repeatable build procedure and deterministic manifests; signed
 EXE bytes are not claimed to be reproducible across machines or timestamp runs.
 
-When a signing certificate is available, install it in the Windows certificate
-store and use `npm run release:sign -- -CertificateThumbprint THUMBPRINT`.
-The script requires the Windows signing tools, rebuilds with mandatory signing,
-checks the inner EXE and both wrappers, verifies the package, and regenerates
-hashes after signing. Signing has not been exercised with a real identity yet.
+For a signed build, follow the [publisher checks](RELEASING.md#signed-windows-builds).
+Signing has not been exercised with a real publisher identity yet.
 
-Set `AZKRIPT_TRUSTED_SIGNER` to the publisher certificate thumbprint before
+Set `AZKRIPT_TRUSTED_SIGNER` to the publisher's 40-hex-digit certificate thumbprint before
 launching the app to enable local update/rollback staging. Choose a release
-manifest beside its installer; the app verifies version direction, size, hash,
-Authenticode validity, the pinned publisher and the installer's embedded product
-and version before staging a private copy.
+manifest beside its installer. The app checks version direction and streams
+the installer into a new folder while verifying its size and SHA-256. It checks
+Authenticode, the timestamp, publisher, product, exact version and embedded
+Setup filename, then rechecks the staged bytes before writing a receipt.
 It never runs an installer automatically. Keep the earlier installer and a draft
 backup for rollback, close the app and run the staged installer explicitly.
 Update/rollback validation has automated synthetic coverage; a real signed

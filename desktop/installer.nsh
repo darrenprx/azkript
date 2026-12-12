@@ -3,6 +3,8 @@
 ; snapshot both registry contexts before install and restore after registration.
 ; Windows UserChoice is never read, rewritten or deleted.
 !ifndef BUILD_UNINSTALLER
+  ; Bind the setup role to the signed resources, even if a wrapper is renamed.
+  VIAddVersionKey /LANG=1033 "OriginalFilename" "Azkript-Setup-${VERSION}.exe"
   Var AzkriptPreviousFdxUser
   Var AzkriptPreviousFdxUserPresent
   Var AzkriptPreviousFdxtUser
