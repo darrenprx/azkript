@@ -46,12 +46,14 @@ function createReceipt(evidence) {
   assert.equal(lifecycle.operatingSystemIsolation, true, 'Installer must run in a disposable guest');
   assert.equal(lifecycle.actualInstallerExecuted, true, 'Installer execution evidence is missing');
   assert.equal(lifecycle.sameVersionReinstall, true, 'Reinstall acceptance did not pass');
+  assert.equal(lifecycle.preRenameMigration, true, 'Installed pre-rename migration did not pass');
   assert.equal(lifecycle.missingDefaultsPreserved, true, 'Missing-default acceptance did not pass');
   artifactMatches(release.artifacts, lifecycle.artifacts, 'Installer lifecycle');
   const upgrade = evidence.previousRelease && {
     fromVersion: evidence.previousRelease.version,
     fromInstallerSHA256: evidence.previousRelease.sha256.toLowerCase(),
     toVersion: release.version,
+    verifiedAfterReinstall: true,
     passed: true,
   };
   if (upgrade) assert.deepEqual(lifecycle.upgrade, upgrade, 'Upgrade evidence does not match the requested published build');
@@ -80,6 +82,7 @@ function createReceipt(evidence) {
       npmVulnerabilities: 0, pythonVulnerabilities: 0, packagedSourceAndRenderGate: true, distributionPayloadChecks: true,
       packagedSecurityProductionStoryWorkspace: true, actualPortableWrapper: true,
       installerLifecycle: { operatingSystemIsolation: true, install: true, uninstall: true, sameVersionReinstall: true,
+        preRenameMigration: true,
         checks: lifecycle.checks.length, existingDefaultsPreserved: true, missingDefaultsPreserved: true, profileMarkerPreserved: true,
         ...(upgrade ? { upgrade } : {}) },
     },

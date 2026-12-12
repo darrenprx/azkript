@@ -107,6 +107,9 @@ try {
       $guestReport['upgrade'] = @{ fromVersion = $PreviousVersion; fromInstallerSHA256 = $previousHash; toVersion = $currentVersion; passed = $true }
     }
     $env:AZKRIPT_TEST_EXECUTABLE = $installedApp
+    & $guestNode 'desktop/tests/profile-migration-electron.cjs' *> 'reports/installed-migration.log'
+    Assert-Guest ($LASTEXITCODE -eq 0) 'Installed app migrated pre-rename profiles after a Windows lock and preserved both recovery drafts across restart'
+    $guestReport['preRenameMigration'] = $true
     & $guestNode 'desktop/tests/electron-smoke.cjs' *> 'reports/installed-app.log'
     Assert-Guest ($LASTEXITCODE -eq 0) 'Installed app passed full desktop smoke'
     & $guestNode 'desktop/tests/accessibility-electron.cjs' *> 'reports/installed-accessibility.log'
@@ -133,6 +136,12 @@ try {
     Assert-Guest (Test-Path -LiteralPath $installedApp) 'Reinstall restored executable'
     Assert-Guest ((Get-FileHash -LiteralPath $installedApp -Algorithm SHA256).Hash.ToLowerInvariant() -eq $manifest.installedExecutableSHA256) 'Reinstalled executable matches verified payload'
     Assert-Guest (Test-Path -LiteralPath $profileMarker) 'Reinstall preserved existing profile data'
+    if ($PreviousInstaller) {
+      Assert-Guest ((Get-FileHash -LiteralPath $upgradeDraft -Algorithm SHA256).Hash -eq $upgradeDraftHash) 'Reinstall preserved saved draft bytes'
+      & $guestNode 'desktop/tests/release-upgrade-electron.cjs' verify $installedApp $profileMarkerDirectory $upgradeDraft $currentVersion *> 'reports/reinstall-verify.log'
+      Assert-Guest ($LASTEXITCODE -eq 0) 'Reinstalled app reopened the upgrade draft, recovery and preference'
+      $guestReport.upgrade['verifiedAfterReinstall'] = $true
+    }
     foreach ($extension in $guestPreviousDefaults.Keys) {
       Assert-Guest ((Get-Item -LiteralPath ('HKCU:\Software\Classes\' + $extension)).GetValue('') -eq $guestPreviousDefaults[$extension]) ('Reinstall preserved previous default: ' + $extension)
     }
@@ -169,7 +178,7 @@ try {
 finally {
   $guestReport.finishedAt = (Get-Date).ToUniversalTime().ToString('o')
   $guestReport | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'package-lifecycle.json') -Encoding UTF8
-  foreach ($resultFile in @('portable-launcher.log','portable-launcher-verification.json','installed-app.log','reinstalled-app.log','installed-accessibility.log','native-accessibility.json','installed-background-guards.log','upgrade-seed.log','upgrade-verify.log')) {
+  foreach ($resultFile in @('portable-launcher.log','portable-launcher-verification.json','installed-app.log','reinstalled-app.log','installed-accessibility.log','native-accessibility.json','installed-background-guards.log','installed-migration.log','upgrade-seed.log','upgrade-verify.log','reinstall-verify.log')) {
     Copy-Item -LiteralPath (Join-Path $guestWork ('reports\' + $resultFile)) -Destination $OutputDirectory -Force -ErrorAction SilentlyContinue
   }
 }

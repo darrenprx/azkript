@@ -13,6 +13,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { migrateProfile, MARKER_NAME } = require("../profile-migration.js");
+const { BackupStore } = require("../document-safety.js");
 
 async function makeTemp() {
   return fsp.mkdtemp(path.join(os.tmpdir(), "azkript-migration-"));
@@ -136,7 +137,7 @@ test("retries an incomplete migration without overwriting the new profile", asyn
     const failure = await migrateProfile({ userDataDir: userData, legacyDir: legacy }).catch(error => error);
     assert.equal(fs.existsSync(marker), false, "an incomplete copy must leave the migration eligible for retry");
     assert.ok(failure instanceof AggregateError);
-    assert.deepEqual(failure.errors.map(error => error.code), ["ERR_FS_CP_DIR_TO_NON_DIR"]);
+    assert.deepEqual(failure.errors.map(error => error.code), [process.platform === "win32" ? "EEXIST" : "ENOTDIR"]);
     assert.ok(fs.existsSync(recent));
     assert.ok(fs.existsSync(path.join(userData, "window-state.json")), "copy entries after the failed one");
     assert.equal(await fsp.readFile(recovery, "utf8"), "blocks the recovery directory");
@@ -162,11 +163,11 @@ test("preserves a junction or symlink already in the current profile", async () 
     const original = path.join(temp, "original");
     const newer = path.join(temp, "newer");
     for (const dir of [legacy, userData, original, newer]) await fsp.mkdir(dir);
-    await fsp.symlink(original, path.join(legacy, "redirect"), "junction");
-    await fsp.symlink(newer, path.join(userData, "redirect"), "junction");
+    await fsp.symlink(original, path.join(legacy, "recovery"), "junction");
+    await fsp.symlink(newer, path.join(userData, "recovery"), "junction");
 
     await migrateProfile({ userDataDir: userData, legacyDir: legacy });
-    assert.equal(await fsp.readlink(path.join(userData, "redirect")), newer);
+    assert.equal(await fsp.readlink(path.join(userData, "recovery")), newer);
   } finally {
     await fsp.rm(temp, { recursive: true, force: true });
   }
@@ -191,4 +192,62 @@ test("keeps an existing Chromium storage directory intact", async () => {
   } finally {
     await fsp.rm(temp, { recursive: true, force: true });
   }
+});
+
+test("archives a conflicting legacy recovery once, even across a partial retry", async t => {
+  const temp = await makeTemp();
+  t.after(() => fsp.rm(temp, { recursive: true, force: true }));
+  const legacyDir = path.join(temp, "Final Draft Studio");
+  const userDataDir = path.join(temp, "Azkript");
+  const history = new BackupStore(path.join(userDataDir, "backups"));
+  const session = dir => path.join(dir, "recovery", "session.json");
+  const draft = title => JSON.stringify({ title, document: { title, paragraphs: [{ type: "Action", html: title }] } });
+  await seedProfile(legacyDir);
+  await fsp.mkdir(path.join(userDataDir, "recovery"), { recursive: true });
+  await fsp.writeFile(session(legacyDir), draft("Earlier"));
+  await fsp.writeFile(session(userDataDir), draft("Current"));
+  const blocker = path.join(userDataDir, "window-state.json");
+  await fsp.mkdir(blocker);
+  await assert.rejects(migrateProfile({ legacyDir, userDataDir }), AggregateError);
+  await fsp.rmdir(blocker);
+  await migrateProfile({ legacyDir, userDataDir });
+  assert.equal(await fsp.readFile(session(userDataDir), "utf8"), draft("Current"));
+  assert.equal(await fsp.readFile(session(legacyDir), "utf8"), draft("Earlier"));
+  const entries = await history.list({ recoveryArchive: true });
+  assert.deepEqual(entries.map(item => item.title), ["Earlier"]);
+  assert.deepEqual((await history.read(entries[0].id)).document, JSON.parse(draft("Earlier")).document);
+});
+
+test("a retry after copying recovery does not archive the identical session", async t => {
+  const temp = await makeTemp();
+  t.after(() => fsp.rm(temp, { recursive: true, force: true }));
+  const legacyDir = path.join(temp, "Final Draft Studio");
+  const userDataDir = path.join(temp, "Azkript");
+  await seedProfile(legacyDir);
+  await fsp.writeFile(path.join(legacyDir, "DevToolsActivePort"), "stale");
+  await fsp.writeFile(path.join(legacyDir, "recovery", ".session.json.old.tmp"), "partial");
+  await fsp.mkdir(path.join(legacyDir, "Network"));
+  await migrateProfile({ legacyDir, userDataDir });
+  await fsp.unlink(path.join(userDataDir, MARKER_NAME));
+  await migrateProfile({ legacyDir, userDataDir });
+  assert.deepEqual(await fsp.readdir(path.join(userDataDir, "recovery")), ["session.json"]);
+  for (const item of ["Network", "DevToolsActivePort", "backups"]) {
+    assert.equal(fs.existsSync(path.join(userDataDir, item)), false);
+  }
+});
+
+test("a junction inside a legacy database cannot redirect the new profile", async t => {
+  const temp = await makeTemp();
+  t.after(() => fsp.rm(temp, { recursive: true, force: true }));
+  const legacyDir = path.join(temp, "Final Draft Studio");
+  const userDataDir = path.join(temp, "Azkript");
+  await seedProfile(legacyDir);
+  const link = path.join(legacyDir, "Local Storage", "leveldb");
+  await fsp.symlink(path.join(legacyDir, "Cache"), link, "junction");
+  await assert.rejects(migrateProfile({ legacyDir, userDataDir }), AggregateError);
+  assert.equal(fs.existsSync(path.join(userDataDir, "Local Storage")), false);
+  assert.equal(fs.existsSync(path.join(userDataDir, MARKER_NAME)), false);
+  await fsp.unlink(link);
+  await migrateProfile({ legacyDir, userDataDir });
+  assert.ok(fs.existsSync(path.join(userDataDir, MARKER_NAME)));
 });

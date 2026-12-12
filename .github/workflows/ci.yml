@@ -57,6 +57,8 @@ jobs:
         run: |
           npm run test:desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:migration
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node desktop/tests/document-safety-electron.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:security

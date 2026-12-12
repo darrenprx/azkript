@@ -56,10 +56,16 @@ const profileOverride =
   process.env.AZKRIPT_USER_DATA || process.env.FDSTUDIO_USER_DATA || "";
 // Background automation must opt in with its own profile. Normal launches,
 // including packaged launches, retain their usual window behavior.
-const backgroundTest = Boolean(profileOverride) &&
-  process.env.AZKRIPT_TEST_BACKGROUND === "1";
+// The migration test needs both sibling profiles. A normal profile override
+// still bypasses migration, even with the test environment set.
+const testAppData = !profileOverride && process.env.AZKRIPT_TEST_BACKGROUND === "1" &&
+  process.env.AZKRIPT_TEST_APP_DATA;
+const backgroundTest = Boolean(profileOverride || testAppData) && process.env.AZKRIPT_TEST_BACKGROUND === "1";
 if (profileOverride) {
   app.setPath("userData", path.resolve(profileOverride));
+} else if (testAppData) {
+  app.setPath("appData", path.resolve(testAppData));
+  app.setPath("userData", path.resolve(testAppData, APP_NAME));
 }
 if (backgroundTest) {
   // Hidden windows alone do not prevent native pickers stealing desktop focus.
@@ -325,13 +331,28 @@ function recoveryPath() {
 async function migrateLegacyProfile() {
   /* An explicit profile override means the caller owns the folder; never mix a
    * migrated profile into a test or portable one. */
-  if (profileOverride) return;
-  const { preservedStores } = await migrateProfile({
-    userDataDir: app.getPath("userData"),
-    legacyDir: path.join(app.getPath("appData"), LEGACY_PROFILE_DIR_NAME),
-  });
-  if (preservedStores?.length) {
-    console.warn("Legacy Chromium stores kept in the old profile because current stores already exist:", preservedStores.join(", "));
+  if (profileOverride) return true;
+  const userDataDir = app.getPath("userData");
+  const legacyDir = path.join(app.getPath("appData"), LEGACY_PROFILE_DIR_NAME);
+  for (;;) {
+    try {
+      const { preservedStores } = await migrateProfile({ userDataDir, legacyDir });
+      if (preservedStores?.length) {
+        console.warn("Legacy Chromium stores kept in the old profile because current stores already exist:", preservedStores.join(", "));
+      }
+      return true;
+    } catch (error) {
+      console.warn("Could not migrate the legacy profile:", error);
+      // Opening the editor creates its own Local Storage. A later retry would
+      // have to preserve that store, stranding the old draft in the old folder.
+      const { response } = await dialog.showMessageBox({
+        type: "warning", title: "Profile migration incomplete",
+        message: "Azkript couldn't copy all your previous data.",
+        detail: "Close the old app and retry. Continuing can leave your draft and settings in the old profile. Your original files are still in " + legacyDir,
+        buttons: ["Retry", "Continue", "Quit"], defaultId: 0, cancelId: 2,
+      });
+      if (response !== 0) return response === 1;
+    }
   }
 }
 
@@ -974,7 +995,7 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     app.setName(APP_NAME);
     if (process.platform === "win32") app.setAppUserModelId(APP_ID);
-    await migrateLegacyProfile().catch(error => console.warn("Could not migrate the legacy profile:", error));
+    if (!await migrateLegacyProfile()) return app.exit(1);
     userDataRoot = app.getPath("userData");
     loadRecent();
     nativeTheme.themeSource = "system";

@@ -15,29 +15,14 @@
 
 const fsp = require("node:fs/promises");
 const path = require("node:path");
+const { BackupStore, canonicalPath, readFileVersion } = require("./document-safety");
 
 const MARKER_NAME = ".migrated-from-final-draft-studio";
 const CHROMIUM_STORES = new Set(["indexeddb", "local storage", "session storage"]);
 
-/* Entries that are pure per-machine caches. Copying them wastes time and can
- * fail on locked files, so they are skipped; everything user-meaningful
- * (Local Storage, Session Storage, IndexedDB, recent.json, window-state.json,
- * recovery/) is carried over. */
-const SKIP_ENTRIES = new Set([
-  MARKER_NAME,
-  "cache",
-  "code cache",
-  "gpucache",
-  "dawncache",
-  "dawngraphitecache",
-  "dawnwebgpucache",
-  "shadercache",
-  "grshadercache",
-  "graphitedawncache",
-  "crashpad",
-  "blob_storage",
-  "logs",
-]);
+// Do not carry Chromium network state, debugging ports, caches or abandoned
+// atomic writes into the new profile. Locks on those files must not block it.
+const PROFILE_ENTRIES = new Set([...CHROMIUM_STORES, "recent.json", "window-state.json", "recovery", "backups"]);
 
 async function statIfPresent(file, stat = fsp.lstat) {
   try {
@@ -48,15 +33,52 @@ async function statIfPresent(file, stat = fsp.lstat) {
   }
 }
 
+async function canCopy(source, destination) {
+  if ((await statIfPresent(destination))?.isSymbolicLink()) return false;
+  if ((await fsp.lstat(source)).isSymbolicLink()) {
+    throw new Error("Cannot migrate a link from the legacy profile: " + source);
+  }
+  return true;
+}
+
 const COPY_OPTIONS = {
   recursive: true,
   force: false,
   errorOnExist: false,
   // fs.cp's link handling can replace an existing junction even with force disabled.
-  async filter(_source, destination) {
-    return !(await statIfPresent(destination))?.isSymbolicLink();
-  },
+  filter: canCopy,
 };
+
+async function copyRecovery(source, destination, current) {
+  if (!await canCopy(source, destination)) return;
+  const from = path.join(source, "session.json");
+  const to = path.join(destination, "session.json");
+  if (!await statIfPresent(from) || !await canCopy(from, to)) return;
+  if (!await statIfPresent(to)) {
+    await fsp.mkdir(destination, { recursive: true });
+    await fsp.cp(from, to, COPY_OPTIONS);
+    return;
+  }
+  const legacy = await readFileVersion(from, { includeContents: true });
+  if (legacy.identity === (await readFileVersion(to)).identity) return;
+
+  // A different recovery slot must stay active. A separate content-addressed
+  // bucket avoids pruning current history or duplicating a retry after a lock.
+  const { document, title } = JSON.parse(legacy.contents);
+  const documentId = "legacy-recovery:" + legacy.identity;
+  const root = path.join(current, "backups");
+  const history = new BackupStore(root);
+  const bucket = history.bucket({ documentId });
+  for (const folder of [root, path.join(root, bucket)]) {
+    if ((await statIfPresent(folder))?.isSymbolicLink()) throw new Error("Cannot archive recovery through a link.");
+  }
+  const [existing] = await history.entriesIn(bucket);
+  if (existing) {
+    await history.read(existing.id);
+  } else {
+    await history.create({ documentId, document, title: title || document?.title, label: "Previous crash recovery" });
+  }
+}
 
 async function copyChromiumStore(source, destination) {
   // A new Chromium database may exist by the time startup retries migration.
@@ -84,7 +106,7 @@ async function copyChromiumStore(source, destination) {
 async function migrateProfile({ userDataDir, legacyDir }) {
   const current = path.resolve(userDataDir);
   const legacy = path.resolve(legacyDir);
-  if (current === legacy) return { migrated: false, reason: "same-directory", copied: [] };
+  if (canonicalPath(current) === canonicalPath(legacy)) return { migrated: false, reason: "same-directory", copied: [] };
 
   const legacyStat = await statIfPresent(legacy, fsp.stat);
   if (!legacyStat) {
@@ -106,7 +128,7 @@ async function migrateProfile({ userDataDir, legacyDir }) {
   const failures = [];
   for (const entry of entries) {
     const key = entry.toLowerCase();
-    if (SKIP_ENTRIES.has(key)) continue;
+    if (!PROFILE_ENTRIES.has(key)) continue;
     try {
       const source = path.join(legacy, entry);
       const destination = path.join(current, entry);
@@ -115,6 +137,8 @@ async function migrateProfile({ userDataDir, legacyDir }) {
           preservedStores.push(entry);
           continue;
         }
+      } else if (key === "recovery") {
+        await copyRecovery(source, destination, current);
       } else {
         await fsp.cp(source, destination, COPY_OPTIONS);
       }
@@ -133,4 +157,4 @@ async function migrateProfile({ userDataDir, legacyDir }) {
   return { migrated: true, reason: "copied", copied, preservedStores };
 }
 
-module.exports = { migrateProfile, MARKER_NAME, SKIP_ENTRIES };
+module.exports = { migrateProfile, MARKER_NAME };

@@ -20,6 +20,27 @@ save it under a filename of your choice.
 Press **F6** in Write view to move between the screenplay and its controls.
 Inside the screenplay, **Tab** and **Shift+Tab** still change the paragraph type.
 
+## Moving from the older Windows profile
+
+On first launch, Azkript copies drafts and settings from
+`%APPDATA%\Final Draft Studio` into `%APPDATA%\Azkript`. The original folder
+stays in place. Close the old app before launching Azkript. If migration
+stops, choose **Retry** after closing the old app or **Quit** to try later.
+**Continue** can create a new workspace that takes precedence on later launches.
+
+If both profiles already have a workspace, Azkript keeps its current one.
+It never combines Chromium database files. If both have different crash
+recovery drafts, the current one stays in Start Center and the older
+profile's draft appears in **File → Backup → Earlier recovery copies**.
+Completed migrations are left alone.
+
+To retrieve a workspace that stayed behind, close both apps and make a
+separate copy of the old profile folder. In a new PowerShell window, set
+`$env:AZKRIPT_USER_DATA` to the full path of that **copy**, then launch
+Azkript from that window. Use **Save As** to save the draft to a new FDX
+file outside either profile. Close the app and that PowerShell window
+before launching Azkript normally.
+
 ## Feature reference
 
 - Screenplay editing with paragraph types, keyboard shortcuts and SmartType.
