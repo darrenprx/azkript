@@ -45,6 +45,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install -r requirements-dev.txt
           exit $LASTEXITCODE
+      - name: Verify npm registry signatures and attestations
+        run: npm audit signatures
       - name: Publication and dependency security gates
         run: |
           New-Item -ItemType Directory -Path reports -Force | Out-Null

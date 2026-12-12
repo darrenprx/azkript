@@ -39,6 +39,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install -r requirements-dev.txt
           exit $LASTEXITCODE
+      - name: Verify npm registry signatures and attestations
+        run: npm audit signatures
       - name: Source and publication checks
         run: npm run test:public
       - name: JavaScript regression tests
