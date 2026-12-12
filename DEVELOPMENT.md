@@ -18,6 +18,8 @@ project's dependencies directly; no research checkout or filesystem links are
 required.
 
 The Windows packager and release verifier use the pinned `@electron/asar`.
+The NSIS targets do not use Squirrel's 7-Zip copy step, so `allowScripts`
+disables the `electron-winstaller` install hook on npm versions that support it.
 The transitive `temp@0.9.4` package uses a small build-only adapter for recursive
 cleanup of literal paths. Review the adapter when updating `temp` or removing
 the packager's Squirrel dependency.

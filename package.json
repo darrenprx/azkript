@@ -14,6 +14,9 @@
   "workspaces": [
     "scripts/compat/temp-rimraf"
   ],
+  "allowScripts": {
+    "electron-winstaller": false
+  },
   "scripts": {
     "start": "electron .",
     "desktop": "electron .",
@@ -90,22 +93,17 @@
   },
   "devDependencies": {
     "@electron/asar": "4.3.4",
-    "electron": "44.12.1",
+    "electron": "45.7.0",
     "electron-builder": "26.18.0",
-    "minimatch": "11.0.11",
-    "playwright-core": "1.58.2",
+    "minimatch": "11.0.12",
+    "playwright-core": "1.66.0",
     "rimraf": "2.6.3-azkript.1"
   },
   "overrides": {
-    "@electron/asar": "4.3.4",
+    "@electron/asar": "$@electron/asar",
     "@electron/universal": "3.0.6",
-    "@electron/rebuild": {
-      "node-gyp": "11.1.0"
-    },
-    "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
-    "glob": "14.0.8",
-    "minimatch@>=7.0.0 <11.0.11": "11.0.11",
-    "tar@<8.1.5": "8.1.5",
+    "minimatch@>=7.0.0 <11.0.8": "$minimatch",
+    "tar@<8.0.2": "8.1.8",
     "temp@0.9.4": {
       "rimraf": "2.6.3-azkript.1"
     }
