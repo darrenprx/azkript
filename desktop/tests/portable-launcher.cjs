@@ -82,7 +82,10 @@ async function launch(options) {
       const message = JSON.parse(data);
       if (message.method === "Runtime.consoleAPICalled" && message.params?.args?.some(arg => String(arg.value).includes("__AZKRIPT_TEST_WILL_QUIT__"))) { console.log("Portable wrapper: app quitting, detaching inspector"); main.socket.close(); }
     });
-    await application.evaluate(({ app }) => app.on("will-quit", () => console.log("__AZKRIPT_TEST_WILL_QUIT__")));
+    // app.on returns the entire app, which the inspector cannot serialize by value.
+    await application.evaluate(({ app }) => {
+      app.on("will-quit", () => console.log("__AZKRIPT_TEST_WILL_QUIT__"));
+    });
     return application;
   } catch (error) {
     main?.socket.close();
