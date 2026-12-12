@@ -37,7 +37,7 @@
   function nativeFieldSignatures(root) {
     if (typeof XMLSerializer === "undefined") return {};
     const serializer = new XMLSerializer();
-    return Object.fromEntries(Object.entries(NATIVE_SECTION_MAP).map(([field, names]) => {
+    const signatures = Object.fromEntries(Object.entries(NATIVE_SECTION_MAP).map(([field, names]) => {
       let source = names.split("|").flatMap(name => directChildren(root, name)).map(node => serializer.serializeToString(node)).join("");
       if (field === "revision") {
         source += JSON.stringify(Array.from(firstChild(root, "content")?.querySelectorAll("Paragraph[RevisionID], Text[RevisionID]") || []).map(node => {
@@ -48,6 +48,11 @@
       if (field === "paragraphTags") source += JSON.stringify(Array.from(firstChild(root, "content")?.querySelectorAll("Text[TagNumber]") || []).map(node => [node.closest("Paragraph")?.getAttribute("id") || "", node.getAttribute("TagNumber"), node.textContent]));
       return [field, FDModel.hash32(source)];
     }));
+    const wrappers = directChildren(firstChild(root, "content"), "paragraph")
+      .flatMap(node => directChildren(node, "dualdialogue"))
+      .map(dual => directChildren(dual, "paragraph").map(p => [p.getAttribute("id"), p.getAttribute("Type")]));
+    signatures.dualDialogue = FDModel.hash32(JSON.stringify(wrappers));
+    return signatures;
   }
 
   function cssColor(value) {
@@ -535,6 +540,129 @@
     return Object.fromEntries(fields.map(key => [key, doc[key]]));
   }
 
+  const paragraphRunText = node => directChildren(node, "text").map(run => run.textContent).join("");
+  const scriptNoteText = note => directChildren(note, "paragraph").map(paragraphRunText).join("\n").trim();
+
+  // Document ScriptNotes use offsets in the outer Content stream. A paragraph
+  // separator takes one position. In the observed FD13 re-save a dual object
+  // occupies two positions, independent of the text in its nested columns.
+  function scriptNoteSpans(content, paragraphs) {
+    const spans = [];
+    let start = 0, index = 0;
+    for (const node of directChildren(content, "paragraph")) {
+      const dual = firstChild(node, "dualdialogue");
+      if (dual) {
+        index += directChildren(dual, "paragraph").length;
+        start += 3;
+        continue;
+      }
+      const text = Array.from(node.children, child => {
+        if (tagName(child) === "text") return child.textContent;
+        return tagName(child) === "dynamiclabel" ? "\ufffc" : "";
+      }).join("");
+      spans.push({ start, text, paragraph: paragraphs[index++] });
+      start += text.length + 1;
+    }
+    return spans;
+  }
+
+  function importScriptNotes(root, content, paragraphs, warnings) {
+    const notes = directChildren(firstChild(root, "scriptnotes"), "scriptnote");
+    if (!notes.length) return [];
+    const spans = scriptNoteSpans(content, paragraphs);
+    function locate(offset) {
+      let low = 0, high = spans.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (spans[mid].start <= offset) low = mid + 1;
+        else high = mid;
+      }
+      const span = spans[low - 1];
+      return span && offset <= span.start + span.text.length ? span : null;
+    }
+    const bindings = notes.map(note => {
+      const range = /^\s*(\d+)\s*,\s*(\d+)\s*$/.exec(note.getAttribute("Range"));
+      const text = scriptNoteText(note);
+      if (!range || !text) return null;
+      const start = Number(range[1]), end = Number(range[2]);
+      const from = locate(start), to = locate(end);
+      if (!from || !to || end < start) return null;
+      const paragraph = from.paragraph;
+      const shared = Boolean(paragraph.note);
+      paragraph.note = shared ? paragraph.note + "\n" + text : text;
+      return { id: paragraph.id, endId: to.paragraph.id, start: start - from.start, end: end - to.start, shared };
+    });
+    if (bindings.includes(null)) warnings.push("Some ScriptNotes could not be placed. Their original XML is retained.");
+    return bindings;
+  }
+
+  function shiftedOffset(before, after, offset) {
+    if (before === after || !offset) return offset;
+    let prefix = 0, suffix = 0;
+    const limit = Math.min(before.length, after.length);
+    while (prefix < limit && before[prefix] === after[prefix]) prefix++;
+    while (suffix < limit - prefix && before.at(-1 - suffix) === after.at(-1 - suffix)) suffix++;
+    if (offset <= prefix) return offset;
+    if (offset >= before.length - suffix) return offset + after.length - before.length;
+    return Math.min(offset, after.length - suffix);
+  }
+
+  function updateScriptNoteText(note, text) {
+    const lines = text.split("\n"), rows = directChildren(note, "paragraph");
+    lines.forEach((line, index) => {
+      const row = rows[index] || note.appendChild(note.ownerDocument.createElement("Paragraph"));
+      const before = paragraphRunText(row);
+      if (line === before) return;
+      const runs = directChildren(row, "text");
+      if (!runs.length) runs.push(row.appendChild(note.ownerDocument.createElement("Text")));
+      let oldEnd = 0, start = 0;
+      for (const run of runs) {
+        oldEnd += run.textContent.length;
+        let end = run === runs.at(-1) ? line.length : shiftedOffset(before, line, oldEnd);
+        if (end > 0 && line.codePointAt(end - 1) > 0xffff) end++;
+        run.textContent = line.slice(start, end);
+        start = end;
+      }
+    });
+    for (const row of rows.slice(lines.length)) row.remove();
+  }
+
+  function patchScriptNotes(root, oldContent, newContent, doc) {
+    const bindings = doc.sourceFDX.scriptNotes;
+    if (!bindings?.length) return;
+    const notes = directChildren(firstChild(root, "scriptnotes"), "scriptnote");
+    const byId = spans => new Map(spans.map(span => [span.paragraph.id, span]));
+    const before = byId(scriptNoteSpans(oldContent, doc.sourceFDX.paragraphs));
+    const after = byId(scriptNoteSpans(newContent, doc.paragraphs));
+    const position = (span, offset) => span.start + shiftedOffset(before.get(span.paragraph.id).text, span.text, offset);
+    const shared = new Set(bindings.filter(binding => binding?.shared).map(binding => binding.id));
+    const changed = new Set();
+    bindings.forEach((binding, index) => {
+      if (!binding) return;
+      const note = notes[index], from = after.get(binding.id), to = after.get(binding.endId);
+      if (!from?.paragraph.note) {
+        note.remove();
+        return;
+      }
+      const start = position(from, binding.start);
+      const end = to ? Math.max(start, position(to, binding.end)) : start;
+      if (start !== before.get(binding.id).start + binding.start || end !== before.get(binding.endId).start + binding.end) {
+        note.setAttribute("Range", start + "," + end);
+      }
+      const previous = before.get(binding.id).paragraph.note;
+      if (from.paragraph.note === previous || changed.has(binding.id)) return;
+      changed.add(binding.id);
+      if (shared.has(binding.id)) {
+        // A join can append text to a read-only group. Keep each author's
+        // original entry separate and put the appended note in its own row.
+        if (!from.paragraph.note.startsWith(previous + "\n")) throw new Error("Cannot overwrite multiple imported ScriptNotes with a single note.");
+        const extra = note.parentNode.appendChild(root.ownerDocument.createElement("ScriptNote"));
+        extra.setAttribute("Range", start + "," + start);
+        updateScriptNoteText(extra, from.paragraph.note.slice(previous.length + 1));
+      } else updateScriptNoteText(note, from.paragraph.note);
+    });
+  }
+
   function parseRoot(xmlText) {
     if (typeof DOMParser === "undefined") {
       throw new Error("FDX parsing needs a browser DOMParser.");
@@ -585,7 +713,8 @@
         } else if (tagName(child) === "dynamiclabel") {
           html += runsToHtml([{ text: `[${child.getAttribute("Type") || "dynamic"}]`, style: "", attrs: attributesOf(child), nodeType: "DynamicLabel" }]);
         } else if (tagName(child) === "scriptnotes" || tagName(child) === "scriptnote") {
-          const t = (child.textContent || "").trim();
+          const notes = tagName(child) === "scriptnote" ? [child] : directChildren(child, "scriptnote");
+          const t = notes.map(scriptNoteText).filter(Boolean).join("\n") || child.textContent.trim();
           if (t) noteText = noteText ? `${noteText}\n${t}` : t;
         }
       }
@@ -647,6 +776,7 @@
       }
     }
 
+    const scriptNotes = importScriptNotes(root, content, paragraphs, warnings);
     const pageLayout = Array.from(root.children).find(
       (child) => tagName(child) === "pagelayout",
     );
@@ -760,8 +890,10 @@
           }
           /* Dual-dialogue grouping is re-derived from FDX nesting with fresh
            * ids; restore the model's ids so links between saves stay stable. */
-          if (extra.dualGroup) target.dualGroup = String(extra.dualGroup);
-          if (extra.dualSide === 0 || extra.dualSide === 1) target.dualSide = extra.dualSide;
+          if (target.dualGroup && privateCurrent("dualDialogue")) {
+            if (extra.dualGroup) target.dualGroup = String(extra.dualGroup);
+            if (extra.dualSide === 0 || extra.dualSide === 1) target.dualSide = extra.dualSide;
+          }
         }
       }
     }
@@ -813,7 +945,7 @@
         },
       },
     );
-    imported.sourceFDX = { xml: String(xmlText || ""), fingerprint, paragraphBindings,
+    imported.sourceFDX = { xml: String(xmlText || ""), fingerprint, paragraphBindings, scriptNotes,
       baseline: JSON.parse(JSON.stringify(documentProjection(imported))),
       paragraphs: JSON.parse(JSON.stringify(imported.paragraphs.map(paragraphProjection))),
       sections: Array.from(root.children).map(child => child.nodeName) };
@@ -1165,6 +1297,7 @@
     const changedBody = changedIssuedNumbers || nativeOverrides.size ||
       !sameValue(doc.paragraphs.map(paragraphProjection), doc.sourceFDX.paragraphs);
     if (changedBody) {
+      const rangedNotes = new Set(doc.sourceFDX.scriptNotes?.map(note => note?.id));
       for (const generatedParagraph of flatBody(newContent)) {
         const model = byId.get(generatedParagraph.getAttribute("id"));
         const original = model && originals.get(model.id), previous = model && oldModels.get(model.id);
@@ -1179,7 +1312,14 @@
             else updated.removeAttribute("RevisionID");
             for (const run of directChildren(updated, "text")) run.setAttribute("RevisionID", String(model.revision || 0));
           }
-          if (!sameValue(model.note, previous.note)) replaceKnownChildren(updated, generatedParagraph, ["ScriptNotes", "ScriptNote"]);
+          // Notes moved into a dual wrapper can only be attached inline.
+          const inlineNoteChanged = rangedNotes.has(model.id) ? Boolean(model.dualGroup) : model.note !== previous.note;
+          if (inlineNoteChanged) {
+            const inline = [...directChildren(updated, "scriptnote"), ...directChildren(firstChild(updated, "scriptnotes"), "scriptnote")];
+            if (model.note && inline.length === 1 && firstChild(inline[0], "paragraph") && !rangedNotes.has(model.id)) {
+              updateScriptNoteText(inline[0], model.note);
+            } else replaceKnownChildren(updated, generatedParagraph, ["ScriptNotes", "ScriptNote"]);
+          }
           if (!sameValue(model.scene, previous.scene)) {
             const scene = firstChild(updated, "sceneproperties"), freshScene = firstChild(generatedParagraph, "sceneproperties");
             if (scene && freshScene) {
@@ -1227,6 +1367,7 @@
         replaceKnownChildren(retainedDual, dual, ["Paragraph"]);
         wrapper.replaceWith(fresh.importNode(retained, true));
       }
+      patchScriptNotes(root, oldContent, newContent, doc);
       replaceKnownChildren(oldContent, newContent, ["Paragraph"]);
     }
 
@@ -1355,6 +1496,7 @@
     const mapped = ["Screenplay paragraphs", "Element definitions and geometry", "Native text styles, font, size and colors", "Header and footer", "SmartType lists", "Dialogue continuations", "Revision sets", "Page layout", "Scene numbers", "Cast actor assignments", "Beat titles, text, colors and board positions", "Native production metadata fields"]
       .map(name => ({ name, label: name, detail: "Mapped to the editor and written to native FDX fields." }));
     const risks = [];
+    if (source?.scriptNotes?.includes(null)) risks.push({ code: "unresolved-script-note", severity: "warning", message: "Some ScriptNotes have unsupported ranges or content. They retain their original XML and may need repositioning after edits." });
     if (source && (!source.baseline || !Array.isArray(source.paragraphs) || !Array.isArray(source.paragraphBindings))) risks.push({ code: "incomplete-source", severity: "warning", message: "Retained source metadata is incomplete. Reopen the source or explicitly export a clean copy before saving." });
     for (const [name, spec] of Object.entries(normalized.elements)) if (spec.approximate) risks.push({ code: "missing-element-definition", severity: "warning", message: `${name} has no source element definition; its original type is retained with approximate display geometry.` });
     const displayStyles = new Set(["Bold", "Italic", "Underline", "Strikethrough", "AllCaps", "Superscript", "Subscript"]);

@@ -32,6 +32,25 @@ const { chromium } = require(path.join(root, 'node_modules/playwright-core'));
     if (!FDCoreWriting.restoreSelection(document.querySelector('#editor'), { start, end })) throw new Error('Could not restore selection');
   }, { start: { id: doc.paragraphs[start[0]].id, offset: start[1] }, end: { id: doc.paragraphs[end[0]].id, offset: end[1] } });
   const selectionDoc = () => [p('Action', 'before selection'), p('Dialogue', 'discard line'), p('Action', 'endAFTER'), p('Action', 'untouched')];
+  const pair = [p('Character', 'A'), p('Dialogue', 'left'), p('Character', 'B'), p('Dialogue', 'right')];
+  pair.forEach((row, i) => Object.assign(row, { dualGroup: 'pair', dualSide: i < 2 ? 0 : 1 }));
+  const columns = page => page.locator('#editor .dual-col').evaluateAll(cols =>
+    cols.map(col => Array.from(col.querySelectorAll('.para'), p => p.textContent)));
+  await check('a third cue stays visible in its assigned column after reload', [
+    ...pair, { ...p('Character', 'B AGAIN'), dualGroup: 'pair', dualSide: 1 },
+    { ...p('Dialogue', 'still here'), dualGroup: 'pair', dualSide: 1 },
+  ], async page => {
+    assert.deepEqual(await columns(page), [['A', 'left'], ['B', 'right', 'B AGAIN', 'still here']]);
+  });
+  await check('Ctrl+D beside a pair leaves both existing columns intact', [
+    ...pair, p('Character', 'C'), p('Dialogue', 'third'), p('Character', 'D'), p('Dialogue', 'fourth'),
+  ], async (page, doc) => {
+    await select(page, doc, [4, 1], [4, 1]);
+    await page.keyboard.press('Control+d');
+    assert.deepEqual(await columns(page), [['A', 'left'], ['B', 'right'], ['C', 'third'], ['D', 'fourth']]);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await columns(page), [['A', 'left'], ['B', 'right']]);
+  });
   await check('typing replaces a cross-paragraph selection and Undo restores every block', selectionDoc(), async (page, doc) => {
     await select(page, doc, [0, 6], [2, 3]); await page.keyboard.type('X');
     assert.deepEqual(await texts(page), ['beforeXAFTER', 'untouched']);
@@ -48,6 +67,19 @@ const { chromium } = require(path.join(root, 'node_modules/playwright-core'));
   await check('Delete at a paragraph boundary joins both blocks and preserves the caret', [p('Action', 'first'), p('Action', 'second')], async (page, doc) => {
     await select(page, doc, [0, 5], [0, 5]); await page.keyboard.press('Delete'); await page.keyboard.type('!');
     assert.deepEqual(await texts(page), ['first!second']);
+  });
+  await check('Backspace after a leading soft break leaves the preceding block alone', [
+    p('Action', 'before'), { ...p('Dialogue', ''), html: '<br>after', note: 'Keep this' },
+  ], async (page, doc) => {
+    await select(page, doc, [1, 1], [1, 1]); await page.keyboard.press('Backspace');
+    assert.deepEqual(await texts(page), ['before', 'after']);
+    assert.equal(await page.locator('#editor .para').last().getAttribute('data-note'), 'Keep this');
+    assert.equal(await page.locator('#editor .para').last().locator('br').count(), 0);
+  });
+  await check('Undoing a dual dialogue toggle keeps the whole preceding typing burst', pair, async (page, doc) => {
+    await select(page, doc, [3, 5], [3, 5]); await page.keyboard.type(' now');
+    await page.keyboard.press('Control+d'); await page.keyboard.press('Control+z');
+    assert.deepEqual(await columns(page), [['A', 'left'], ['B', 'right now']]);
   });
   await check('multilingual typing uses RTL direction and does not split an IME confirmation', [p('Action', '')], async page => {
     const el = page.locator('#editor .para').first(); await el.click();

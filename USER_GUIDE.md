@@ -126,12 +126,19 @@ Other editors may discard AzkriptData and its embedded media.
 
 Choose **File → Compatibility** to review the FDX Azkript would write for the
 current draft. Azkript reopens the outgoing copy to check screenplay text,
-formatting, revision marks, and scene numbers. The review flags changes to
+formatting, revision marks, ScriptNote text, and scene numbers. The review flags changes to
 unmodeled XML and identifies when the copy contains Azkript-only data. Choose
 **Save a copy** to write the reviewed version to a different file. An edit that
 changes unmodeled XML can also prompt this review during a normal save.
 If the review appears during **Export FDX**, **Export a copy** writes the
 reviewed bytes and leaves the open draft and its unsaved changes in place.
+
+Press **Ctrl+Shift+N** to view or edit the note on the current paragraph.
+Azkript shows a document-level ScriptNote on the paragraph where its range
+starts. When several imported notes share that paragraph, you can read them
+together and edit them separately in the originating editor. Check the ranges
+there after splitting or joining paragraphs. Unsupported ranges stay in the
+original XML and appear as a warning in Compatibility.
 
 Choose **Compare FDX files** in the review, then select the earlier and later
 files. The report groups screenplay changes by scene and lists document-level

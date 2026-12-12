@@ -17,7 +17,7 @@ window.AzkriptRenderer.editorActions = function ({
   workspaceLayout,
   workspaceState,
 }) {
-  const { $, $$, ELEMENTS, PALETTE, clamp, elementSpec, els, escapeHtml, escapeSelector, getCharacters, getScenes, makeParagraph, markRevision, nextType, paragraphText, prefersReducedMotion, revisionEntry, slug, stripHtml, tabType, uid } = shared;
+  const { $, $$, ELEMENTS, PALETTE, clamp, elementSpec, els, escapeHtml, escapeSelector, getCharacters, getScenes, makeParagraph, markRevision, nextType, paragraphText, prefersReducedMotion, revisionEntry, slug, tabType, uid } = shared;
 
   // editor
   function renderEditor() {
@@ -60,19 +60,6 @@ window.AzkriptRenderer.editorActions = function ({
     }
     return blocks;
   }
-  function splitDualColumns(group) {
-    const columns = [];
-    let current = [];
-    for (const paragraph of group) {
-      if (paragraph.type === "Character" && current.length) {
-        columns.push(current);
-        current = [];
-      }
-      current.push(paragraph);
-    }
-    if (current.length) columns.push(current);
-    return columns;
-  }
   function createDualBlock(group) {
     const block = document.createElement("div");
     block.className = "dual-block";
@@ -80,8 +67,7 @@ window.AzkriptRenderer.editorActions = function ({
     const geometry = FDPagination.dualGeometry(documentSession.doc, pageActions.layoutOptions());
     block.style.width = `${geometry.widthInches}in`;
     block.style.marginLeft = `${geometry.leftInches}in`;
-    const columns = splitDualColumns(group);
-    for (const column of columns.slice(0, 2)) {
+    for (const column of FDModel.dualColumns(group)) {
       const cell = document.createElement("div");
       cell.className = "dual-col";
       for (const paragraph of column) {
@@ -729,18 +715,6 @@ window.AzkriptRenderer.editorActions = function ({
       scheduleChrome();
       return;
     }
-    if (event.key === "Backspace") {
-      const selection = window.getSelection();
-      if (!selection || !selection.rangeCount || !selection.isCollapsed) return;
-      const range = selection.getRangeAt(0);
-      const before = range.cloneRange();
-      before.selectNodeContents(el);
-      before.setEnd(range.startContainer, range.startOffset);
-      if (before.toString().length !== 0) return;
-      event.preventDefault();
-      mergeWithPrevious(el);
-      return;
-    }
     if (event.key === "ArrowDown" && !event.shiftKey) {
       const selection = window.getSelection();
       if (!selection || !selection.isCollapsed) return;
@@ -789,31 +763,6 @@ window.AzkriptRenderer.editorActions = function ({
     newEl.focus({ preventScroll: true });
     placeCaret(newEl, "start");
     scrollIntoViewIfNeeded(newEl);
-  }
-  function mergeWithPrevious(el) {
-    const previous = el.previousElementSibling;
-    if (!previous || !previous.classList.contains("para")) return;
-    const currentText = stripHtml(el.innerHTML).trim();
-    if (!currentText) {
-      el.remove();
-      documentSession.doc.paragraphs = documentSession.doc.paragraphs.filter(
-        (paragraph) => paragraph.id !== el.dataset.id,
-      );
-      focusParagraph(previous.dataset.id, "end");
-    } else {
-      previous.innerHTML += el.innerHTML;
-      el.remove();
-      documentSession.doc.paragraphs = documentSession.doc.paragraphs.filter(
-        (paragraph) => paragraph.id !== el.dataset.id,
-      );
-      const paragraph = syncParagraphElement(previous);
-      markCurrentRevision(paragraph);
-      focusParagraph(previous.dataset.id, "end");
-    }
-    fileActions.markDirty();
-    documentSession.history.record();
-    decorateEditor();
-    scheduleChrome();
   }
   function changeElementType(type) {
     const el = activeParagraphElement();
@@ -1282,9 +1231,9 @@ window.AzkriptRenderer.editorActions = function ({
   function findDialogueExchangeRange(paragraphs, index) {
     if (index < 0 || index >= paragraphs.length) return null;
     const valid = new Set(["Character", "Parenthetical", "Dialogue"]);
-    if (!valid.has(paragraphs[index].type)) return null;
+    if (paragraphs[index].dualGroup || !valid.has(paragraphs[index].type)) return null;
     let start = index;
-    while (start > 0 && valid.has(paragraphs[start - 1].type)) {
+    while (start > 0 && !paragraphs[start - 1].dualGroup && valid.has(paragraphs[start - 1].type)) {
       if (paragraphs[start].type === "Character") break;
       start -= 1;
     }
@@ -1292,6 +1241,7 @@ window.AzkriptRenderer.editorActions = function ({
     let end = start + 1;
     while (
       end < paragraphs.length &&
+      !paragraphs[end].dualGroup &&
       (paragraphs[end].type === "Parenthetical" || paragraphs[end].type === "Dialogue")
     ) {
       end += 1;
@@ -1302,6 +1252,7 @@ window.AzkriptRenderer.editorActions = function ({
     const active = activeParagraph();
     if (!active) return;
     const paragraphs = documentSession.doc.paragraphs;
+    documentSession.history.finishBurst();
     if (active.dualGroup) {
       const group = active.dualGroup;
       paragraphs.forEach((p) => {
@@ -1411,52 +1362,48 @@ window.AzkriptRenderer.editorActions = function ({
   function openScriptNote() {
     const paragraph = activeParagraph() || documentSession.doc.paragraphs[0];
     if (!paragraph) return;
+    documentSession.history.finishBurst();
     const existing = String(paragraph.note || "");
+    if (documentSession.doc.sourceFDX?.scriptNotes?.some(note => note?.id === paragraph.id && note.shared)) {
+      modalActions.openDialog({
+        eyebrow: "Insert · ScriptNotes",
+        title: `ScriptNotes on ${paragraph.type}`,
+        body: `<p>Multiple notes share this paragraph. Edit them in the originating editor to keep each note’s range and author.</p>
+          <label class="field"><span>Note text</span><textarea readonly rows="8">${escapeHtml(existing)}</textarea></label>`,
+        actions: [{ label: "Close" }],
+      });
+      return;
+    }
+    function saveNote(text) {
+      if (text === existing) return;
+      if (text) paragraph.note = text;
+      else delete paragraph.note;
+      fileActions.markDirty();
+      documentSession.history.record();
+      decorateEditor();
+      syncInspectorForParagraph(paragraph.id);
+      scheduleChrome();
+      modalActions.toast(
+        text ? "ScriptNote saved" : "ScriptNote removed",
+        text ? "Note attached to paragraph." : "The note marker was cleared.",
+        "success",
+        2000,
+      );
+    }
     modalActions.openDialog({
       eyebrow: "Insert · ScriptNote",
       title: `ScriptNote on ${paragraph.type}`,
       body: `
         <p class="subtle" style="margin:0 0 8px">“${escapeHtml(speechActions.truncate(paragraphText(paragraph) || "(Empty paragraph)", 110))}”</p>
-        <label class="field"><span>Note text</span><textarea id="scriptNoteInput" rows="4" maxlength="1000" placeholder="Add a production note, rewrite reminder, or beat flag…">${escapeHtml(existing)}</textarea></label>
+        <label class="field"><span>Note text</span><textarea id="scriptNoteInput" rows="4" placeholder="Add a production note, rewrite reminder, or beat flag…">${escapeHtml(existing)}</textarea></label>
         <div class="dialog-note">ScriptNotes appear as a margin flag in the editor, in the Split View ScriptNotes tab, and export cleanly to FDX <code>&lt;ScriptNotes&gt;</code>.</div>`,
       actions: [
-        ...(existing
-          ? [
-              {
-                label: "Remove note",
-                kind: "danger",
-                onClick: () => {
-                  delete paragraph.note;
-                  fileActions.markDirty();
-                  documentSession.history.record();
-                  decorateEditor();
-                  syncInspectorForParagraph(paragraph.id);
-                  if (workspaceState.splitView.enabled) renderSplitPane();
-                  modalActions.toast("ScriptNote removed", "The note marker was cleared.", "info", 1800);
-                },
-              },
-            ]
-          : []),
+        ...(existing ? [{ label: "Remove note", kind: "danger", onClick: () => saveNote("") }] : []),
         { label: "Cancel" },
         {
           label: "Save ScriptNote",
           kind: "primary",
-          onClick: () => {
-            const val = ($("#scriptNoteInput", els.dialogBody)?.value || "").trim();
-            if (val) paragraph.note = val;
-            else delete paragraph.note;
-            fileActions.markDirty();
-            documentSession.history.record();
-            decorateEditor();
-            syncInspectorForParagraph(paragraph.id);
-            if (workspaceState.splitView.enabled) renderSplitPane();
-            modalActions.toast(
-              val ? "ScriptNote saved" : "ScriptNote cleared",
-              val ? "Note attached to paragraph." : "Empty note removed.",
-              "success",
-              2000,
-            );
-          },
+          onClick: () => saveNote($("#scriptNoteInput", els.dialogBody).value.trim()),
         },
       ],
     });

@@ -59,6 +59,10 @@
     const final = inserted[inserted.length - 1];
     const offset = textOf(final).length;
     final.html += suffix;
+    // Joining at a paragraph boundary keeps the notes on both surviving texts.
+    if (a !== b && last.note && (suffix || end.offset === 0)) {
+      final.note = [final.note, last.note].filter(Boolean).join('\n');
+    }
     if (doc.revision.enabled) M.markRevision(doc, inserted[0]);
     doc.paragraphs.splice(a, b - a + 1, ...inserted);
     cleanDualGroups(doc);

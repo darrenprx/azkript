@@ -211,24 +211,10 @@
     return omitted;
   }
 
-  function splitDualColumns(group) {
-    const columns = [];
-    let current = [];
-    for (const paragraph of group) {
-      if (paragraph.type === "Character" && current.length) {
-        columns.push(current);
-        current = [];
-      }
-      current.push(paragraph);
-    }
-    if (current.length) columns.push(current);
-    return columns;
-  }
-
   function dualBlock(group, options) {
     const geometry = dualGeometry(options.document, options);
     const columnOptions = { ...options, columnWidthPoints: geometry.columnWidthPoints, ignoreFirstIndent: true };
-    const columns = splitDualColumns(group).slice(0, 2);
+    const columns = FDModel.dualColumns(group);
     const rendered = columns.map((column) => {
       const blocks = column.map((paragraph) => ({
         paragraph,

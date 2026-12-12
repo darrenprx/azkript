@@ -1040,6 +1040,13 @@
     return Object.prototype.hasOwnProperty.call(ELEMENTS, type) ? ELEMENTS[type] : ELEMENTS.Action;
   }
 
+  // A cue can be edited or repeated without starting another column.
+  function dualColumns(group) {
+    const columns = [[], []];
+    for (const paragraph of group) columns[paragraph.dualSide ?? 0].push(paragraph);
+    return columns;
+  }
+
   function nextType(type, doc) {
     return elementSpec(type, doc).next;
   }
@@ -1478,6 +1485,7 @@
     paragraphText,
     documentText,
     elementSpec,
+    dualColumns,
     nextType,
     tabType,
     parseSceneHeading,

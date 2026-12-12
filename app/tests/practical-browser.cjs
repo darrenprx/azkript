@@ -27,6 +27,35 @@ const { chromium } = require(path.join(root, 'node_modules/playwright-core'));
   };
   const close = async page => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#appDialog').open); };
   const action = page => page.locator('#editor .para[data-type="Action"]').first();
+  await check('document ScriptNotes can be edited, removed and restored without an inline duplicate', async page => {
+    const xml = `<FinalDraft><Content><Paragraph Type="Action"><Text>First</Text></Paragraph>
+      <Paragraph Type="Action"><Text>Second</Text></Paragraph></Content>
+      <ScriptNotes><ScriptNote Id="5" Range="6,6" WriterName="Sam">
+        <Paragraph><Text>Check light</Text></Paragraph></ScriptNote></ScriptNotes></FinalDraft>`;
+    await page.locator('#fileInput').setInputFiles({ name: 'notes.fdx', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+    const flag = page.locator('#editor .para.has-note');
+    await flag.waitFor({ timeout: 4000 });
+    assert.equal(await flag.innerText(), 'Second');
+    await action(page).click(); await page.keyboard.press('End'); await page.keyboard.type('!');
+    await flag.click(); await page.keyboard.press('Control+Shift+n');
+    assert.equal(await page.locator('#scriptNoteInput').inputValue(), 'Check light');
+    await page.locator('#scriptNoteInput').fill('Check sound');
+    await page.getByRole('button', { name: 'Save ScriptNote', exact: true }).click();
+    await flag.click(); await page.keyboard.press('Control+Shift+n');
+    await page.getByRole('button', { name: 'Remove note', exact: true }).click();
+    assert.equal(await flag.count(), 0);
+    await page.keyboard.press('Control+z');
+    assert.equal(await flag.getAttribute('data-note', { timeout: 4000 }), 'Check sound');
+    await page.keyboard.press('Control+s');
+    const saved = await page.evaluate(() => {
+      const doc = JSON.parse(localStorage.getItem('azkript.document.v3'));
+      const output = FDX.serialize(doc), tree = new DOMParser().parseFromString(output, 'application/xml');
+      return [tree.querySelectorAll('ScriptNote').length,
+        tree.querySelector('FinalDraft > ScriptNotes > ScriptNote[WriterName="Sam"]')?.getAttribute('Range'),
+        FDX.parse(output).paragraphs[1].note];
+    });
+    assert.deepEqual(saved, [1, '7,7', 'Check sound']);
+  });
   await check('actual import/edit/save retains custom types, rich runs, unknown XML and identity', async page => {
     await page.locator('#fileInput').setInputFiles(path.join(root, 'app/tests/fixtures/interchange-native.fdx'));
     await page.locator('#editor .para[data-type="Lyrics"]').waitFor();

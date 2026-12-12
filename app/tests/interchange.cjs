@@ -145,6 +145,67 @@ async function walk(folder) {
       try { FDXExchange.reviewOutput(doc, '<FinalDraft>'); checks.malformedOutgoingRejected = false; }
       catch (error) { checks.malformedOutgoingRejected = /Invalid FDX XML/.test(error.message); }
       const screenplay = (...blocks) => `<FinalDraft><Content>${blocks.join('')}</Content></FinalDraft>`;
+      const noteXML = `<FinalDraft><Content>
+        <Paragraph Type="Action"><Text>Go 😀</Text></Paragraph>
+        <Paragraph Type="Action"><Text>Red </Text><Text>light</Text></Paragraph>
+        <Paragraph Type="Action"><Text>End</Text></Paragraph></Content>
+        <ScriptNotes><ScriptNote Id="3" Range="10,15" WriterName="Sam" RefId="abc">
+          <Paragraph><Text Style="Bold">Check </Text>
+            <Text>prop.</Text></Paragraph><Paragraph><Text>On set.</Text></Paragraph>
+        </ScriptNote></ScriptNotes></FinalDraft>`;
+      const noted = FDX.parse(noteXML);
+      checks.documentNoteFindsItsParagraph = noted.paragraphs[1].note === 'Check prop.\nOn set.' && !noted.paragraphs[0].note;
+      checks.documentNoteRetainsOriginalXML = serial(read(FDX.serialize(noted)).querySelector('ScriptNotes')) === serial(read(noteXML).querySelector('ScriptNotes'));
+      noted.paragraphs[0].html = 'Now go 😀';
+      noted.paragraphs[1].html = 'A Red light';
+      const shifted = FDX.serialize(noted);
+      checks.documentNoteTracksText = read(shifted).querySelector('ScriptNote').getAttribute('Range') === '16,21' &&
+        FDXExchange.reviewOutput(noted, shifted).opaque.length === 0;
+      noted.paragraphs[1].note = 'Check prop.\nOn location.';
+      const revisedNote = FDX.serialize(noted);
+      checks.documentNoteEditsInPlace = read(revisedNote).querySelectorAll('ScriptNote').length === 1 &&
+        !!read(revisedNote).querySelector('FinalDraft > ScriptNotes > ScriptNote[RefId="abc"][WriterName="Sam"] Text[Style="Bold"]') &&
+        FDX.parse(revisedNote).paragraphs[1].note === noted.paragraphs[1].note;
+      checks.comparisonDetectsNoteOnlyChange = FDXExchange.compareFiles(shifted, revisedNote).events[0]?.changes.includes('ScriptNotes') &&
+        FDXExchange.compareScreenplay(FDX.parse(shifted), noted).some(item => item.label === 'ScriptNotes' && !item.retained);
+      delete noted.paragraphs[1].note;
+      checks.documentNoteRemovalPersists = !read(FDX.serialize(noted)).querySelector('ScriptNote');
+      const inlineNote = FDX.parse(xml.replace('<ScriptNote>', '<ScriptNote WriterName="Rob" RefId="stable">'));
+      inlineNote.paragraphs[1].note = 'New text';
+      checks.inlineNoteEditPreservesAttributes = read(FDX.serialize(inlineNote))
+        .querySelector('ScriptNote[WriterName="Rob"][RefId="stable"] > Paragraph > Text')?.textContent === 'New text';
+      const stacked = FDX.parse(noteXML.replace('</ScriptNotes>', '<ScriptNote Range="6,6"><Paragraph><Text>Second</Text></Paragraph></ScriptNote></ScriptNotes>'));
+      stacked.paragraphs.unshift(FDModel.makeParagraph('Action', 'New'));
+      const stackedOutput = FDX.serialize(stacked);
+      checks.stackedRangesRemainSeparate = [...read(stackedOutput).querySelectorAll('ScriptNote')].map(n => n.getAttribute('Range')).join('|') === '14,19|10,10' &&
+        FDX.parse(stackedOutput).paragraphs[2].note === 'Check prop.\nOn set.\nSecond';
+      stacked.paragraphs[3].note = 'Last note';
+      const joined = FDCoreWriting.deleteAdjacent(stacked, { id: stacked.paragraphs[3].id, offset: 0 }, -1).doc;
+      const joinedOutput = FDX.serialize(joined);
+      checks.joinKeepsStackedNoteTextsDistinct = read(joinedOutput).querySelectorAll('ScriptNote').length === 3 &&
+        FDX.parse(joinedOutput).paragraphs[2].note === 'Check prop.\nOn set.\nSecond\nLast note';
+      const changedRange = noteXML.replace('10,15', '10,14');
+      checks.comparisonDetectsRangeOnlyChange = FDXExchange.compareFiles(noteXML, changedRange).metadataChanged.includes('Document ScriptNotes');
+      const dualNote = FDX.parse(`<FinalDraft><Content>
+        <Paragraph Type="Action"><DualDialogue>
+          <Paragraph Type="Character"><Text>LEFT</Text></Paragraph><Paragraph Type="Dialogue"><Text>Go.</Text></Paragraph>
+          <Paragraph Type="Character"><Text>RIGHT</Text></Paragraph><Paragraph Type="Dialogue"><Text>Wait!</Text></Paragraph>
+        </DualDialogue></Paragraph>
+        <Paragraph Type="Action"><Text>A</Text></Paragraph><Paragraph Type="Action"><Text>B</Text></Paragraph>
+        </Content><ScriptNotes><ScriptNote Range="5,5"><Paragraph><Text>On B</Text></Paragraph></ScriptNote></ScriptNotes></FinalDraft>`);
+      dualNote.paragraphs[1].html += ' A longer line.';
+      checks.noteAfterDualIgnoresNestedText = dualNote.paragraphs[5].note === 'On B' &&
+        read(FDX.serialize(dualNote)).querySelector('ScriptNote').getAttribute('Range') === '5,5';
+      const invalidRange = FDX.parse(noteXML.replace('10,15', '200,205'));
+      checks.unresolvedNoteStaysInSource = !invalidRange.paragraphs.some(p => p.note) &&
+        !!read(FDX.serialize(invalidRange)).querySelector('ScriptNote[Range="200,205"]') &&
+        FDX.compatibility(invalidRange).risks.some(item => item.code === 'unresolved-script-note');
+      const externalDual = read(FDX.serialize(FDModel.sampleDocument()));
+      const pair = externalDual.querySelector('Content > Paragraph > DualDialogue');
+      pair.parentNode.replaceWith(...pair.querySelectorAll(':scope > Paragraph'));
+      const unpaired = FDX.parse(serial(externalDual));
+      checks.externalUnpairOverridesStaleExtras = unpaired.paragraphs.every(p => !p.dualGroup && p.dualSide == null) &&
+        !read(FDX.serialize(unpaired)).querySelector('DualDialogue');
       const wrapped = read(xml);
       const wrapper = wrapped.querySelector('Paragraph[Type="DualDialogue"]');
       wrapper.setAttribute('Type', 'Action');

@@ -38,7 +38,10 @@ test('Backspace deletes a grapheme rather than half of an emoji/combining cluste
 });
 test('Delete and Backspace join boundaries without losing the later paragraph suffix', () => {
   const doc = documentOf(['Action', 'first'], ['Action', '<em>second</em>']);
+  doc.paragraphs[0].note = 'Note one';
+  doc.paragraphs[1].note = 'Note two';
   const result = core.deleteAdjacent(doc, { id: doc.paragraphs[0].id, offset: 5 }, 1);
+  assert.equal(result.doc.paragraphs[0].note, 'Note one\nNote two');
   assert.equal(result.doc.paragraphs.length, 1);
   assert.equal(M.paragraphText(result.doc.paragraphs[0]), 'firstsecond');
   assert.match(result.doc.paragraphs[0].html, /em/);
@@ -97,6 +100,17 @@ test('long dual dialogue splits without clipping either column or duplicating te
     const parts = layout.pages.flatMap(page => page.blocks).flatMap(block => block.columns || []).flatMap(column => column.blocks)
       .filter(block => block.paragraph.id === paragraph.id).map(block => pagination.plainText(block.html)).join('');
     assert.equal(parts, M.paragraphText(paragraph));
+  }
+});
+test('extra character cues and edited cue types never clip a dual column in print', () => {
+  const doc = documentOf(['Character', 'A'], ['Dialogue', 'left'], ['Character', 'A AGAIN'],
+    ['Character', 'B'], ['Dialogue', 'right']);
+  doc.paragraphs.forEach((p, index) => { p.dualGroup = 'g'; p.dualSide = index < 3 ? 0 : 1; });
+  for (const type of ['Character', 'Action']) {
+    doc.paragraphs[3].type = type;
+    const columns = pagination.layout(doc).pages[0].blocks[0].columns;
+    assert.deepEqual(columns.map(c => c.blocks.map(b => b.paragraph.id)),
+      [doc.paragraphs.slice(0, 3), doc.paragraphs.slice(3)].map(side => side.map(p => p.id)));
   }
 });
 test('dual columns wrap at the same gap/padding geometry used by the renderer', () => {

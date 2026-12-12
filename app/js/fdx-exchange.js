@@ -9,7 +9,7 @@
     Paragraph: 'Type id Number Alignment LeftIndent RightIndent FirstIndent SpaceBefore Spacing Leading StartsNewPage OutlineLevel RevisionID',
     Text: 'Font Size Style Color Background RevisionID TagNumber',
     DynamicLabel: 'Type Font Size Style Color Background RevisionID TagNumber',
-    DualDialogue: '', ScriptNotes: '', ScriptNote: 'Color',
+    DualDialogue: '', ScriptNotes: '', ScriptNote: 'Color Range',
     SceneProperties: 'Number SceneNumber Length Page Title Color Summary Synopsis Notes Omit Omitted',
     TitlePage: '', HeaderAndFooter: 'HeaderVisible FooterVisible HeaderFirstPage StartingPage', Header: '', Footer: '',
     PageLayout: 'TopMargin BottomMargin HeaderMargin FooterMargin UsesSmartQuotes', PageSize: 'Width Height',
@@ -59,6 +59,11 @@
       if (!known) {
         records.push({ key: JSON.stringify([here, canonical(node)]), field: node.nodeName, where });
         return;
+      }
+      // Repositioning a note is expected. Dropping the range entirely still
+      // needs a reviewed copy, including notes without an author or ID.
+      if (node.localName === 'ScriptNote' && node.hasAttribute('Range')) {
+        records.push({ key: JSON.stringify([here, 'Range']), field: 'ScriptNote range', where });
       }
       for (const attr of node.attributes) {
         if (attr.namespaceURI === 'http://www.w3.org/2000/xmlns/' || (!attr.namespaceURI && known.has(attr.name))) continue;
@@ -119,6 +124,7 @@
       ['Screenplay content', (a, b) => a.type === b.type && model.paragraphText(a) === model.paragraphText(b)],
       ['Paragraph and inline formatting', (a, b) => same(paragraphFormat(a), paragraphFormat(b))],
       ['Paragraph revision marks', (a, b) => same(paragraphRevision(a), paragraphRevision(b))],
+      ['ScriptNotes', (a, b) => (a.note || '') === (b.note || '')],
       ['Scene numbers and omissions', (a, b) => (a.scene?.number || '') === (b.scene?.number || '') && Boolean(a.scene?.omit) === Boolean(b.scene?.omit)],
     ];
     const checked = fields.map(([label, check]) => ({ label, retained: before.paragraphs.length === after.paragraphs.length &&
@@ -178,6 +184,7 @@
       'Title and title page': [doc.title, doc.author, sortedJson(doc.titlePage)],
       'Page settings and elements': [sortedJson(doc.page), sortedJson(doc.elements), sortedJson(doc.headerFooter)],
       'Revision sets': revisionFields(doc),
+      'Document ScriptNotes': Array.from(structure.root.children).filter(node => node.localName === 'ScriptNotes').map(canonical),
       'Native production XML': Array.from(structure.root.children).filter(node => nativeProduction.has(node.localName))
         .map(node => JSON.stringify(canonical(node))).sort(),
       'Unmodeled FDX data': opaqueRecords(structure, undefined, true).map(record => record.key).sort(),
@@ -223,6 +230,7 @@
     if (contentChanged) changes.push('Screenplay text or element type');
     if (differs(paragraphFormat)) changes.push('Formatting');
     if (differs(paragraphRevision)) changes.push('Revision marks');
+    if (differs(p => p.note)) changes.push('ScriptNotes');
     if (before.number !== after.number) changes.push('Scene number');
     if (before.omitted !== after.omitted) changes.push(after.omitted ? 'Omitted' : 'Restored');
     const firstChange = contentChanged ? before.body.findIndex((row, index) => !same(row, after.body[index])) : -1;
@@ -245,7 +253,7 @@
       if (result.events.length < 100) result.events.push({ kind, ...event });
     };
     const sceneSignature = scene => [scene.body, scene.number, scene.omitted,
-      scene.rows.map(row => [paragraphFormat(row.paragraph), paragraphRevision(row.paragraph)])];
+      scene.rows.map(row => [paragraphFormat(row.paragraph), paragraphRevision(row.paragraph), row.paragraph.note])];
     const oldIDs = new Set(old.map(scene => scene.id).filter(Boolean)), newIDs = new Set(next.map(scene => scene.id).filter(Boolean));
     const sharedIDs = (scenes, ids) => scenes.map(scene => scene.id).filter(id => ids.has(id));
     if (old.length === next.length && same(sharedIDs(old, newIDs), sharedIDs(next, oldIDs)) &&
