@@ -145,6 +145,20 @@ async function walk(folder) {
       try { FDXExchange.reviewOutput(doc, '<FinalDraft>'); checks.malformedOutgoingRejected = false; }
       catch (error) { checks.malformedOutgoingRejected = /Invalid FDX XML/.test(error.message); }
       const screenplay = (...blocks) => `<FinalDraft><Content>${blocks.join('')}</Content></FinalDraft>`;
+      const wrapped = read(xml);
+      const wrapper = wrapped.querySelector('Paragraph[Type="DualDialogue"]');
+      wrapper.setAttribute('Type', 'Action');
+      wrapper.setAttribute('id', 'wrapper-id');
+      const nativeDual = FDX.exchangeStructure(serial(wrapped));
+      const nativeDoc = nativeDual.readDocument();
+      checks.actionWrapperImportsBothDialogueColumns = nativeDoc.paragraphs.length === doc.paragraphs.length &&
+        nativeDoc.paragraphs.slice(-4).every((paragraph, index) => paragraph.dualSide === Math.floor(index / 2)) &&
+        nativeDual.paragraphs.every((node, index) => node.getAttribute('id') === nativeDoc.paragraphs[index].id);
+      const speech = nativeDoc.paragraphs.find(paragraph => FDModel.paragraphText(paragraph) === 'Left dialogue.');
+      if (speech) speech.html = 'Edited left dialogue.';
+      const editedWrapper = read(FDX.serialize(nativeDoc)).querySelector('Paragraph[id="wrapper-id"][Type="Action"] > DualDialogue');
+      checks.actionWrapperKeepsEditedDialogueAndMetadata = editedWrapper?.querySelector('FutureDualMetadata') != null &&
+        editedWrapper.textContent.includes('Edited left dialogue.') && editedWrapper.textContent.includes('Right dialogue.');
       const scene = (heading, body, id = '') => `<Paragraph Type="Scene Heading"${id ? ` id="${id}"` : ''}><Text>${heading}</Text></Paragraph><Paragraph Type="Action"><Text>${body}</Text></Paragraph>`;
       const one = scene('INT. LAB - NIGHT', 'A blue signal.'), two = scene('EXT. ROAD - DAY', 'A busy road.');
       const whitespaceOnly = FDXExchange.compareFiles(screenplay(one, two), screenplay(one, two).replaceAll('><', '>\n<'));
@@ -250,7 +264,8 @@ async function walk(folder) {
             const target = [...output.documentElement.children].find(e => e.nodeName === section.nodeName && e.getAttribute('Type') === section.getAttribute('Type'));
             return target && serial(target) === serial(section);
           }),
-          customTypes: [...source.querySelectorAll('Content > Paragraph')].filter(p => p.getAttribute('Type') && p.getAttribute('Type') !== 'DualDialogue')
+          customTypes: [...source.querySelectorAll('Content > Paragraph, Content > Paragraph > DualDialogue > Paragraph')]
+            .filter(p => p.getAttribute('Type') && !p.querySelector(':scope > DualDialogue'))
             .every(p => doc.paragraphs.some(model => model.type === p.getAttribute('Type'))),
           identity: doc.documentId === FDX.parse(new XMLSerializer().serializeToString(output)).documentId };
       }, xml);

@@ -628,12 +628,11 @@
 
     for (const node of Array.from(content.children)) {
       if (tagName(node) !== "paragraph") continue;
-      if (node.getAttribute("Type") === "DualDialogue") {
+      // Final Draft can write an Action wrapper around the two dialogue columns.
+      const dualNode = firstChild(node, "dualdialogue");
+      if (dualNode) {
         let side = 0;
         let seenCharacter = false;
-        const dualNode = Array.from(node.children).find(
-          (child) => tagName(child) === "dualdialogue",
-        );
         const children = directChildren(dualNode, "paragraph");
         const firstId = children[0]?.getAttribute("id") || importedId(paragraphs.length);
         const group = `dual-${firstId}`;
@@ -1066,8 +1065,10 @@
   }
 
   const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const flatBody = content => directChildren(content, "paragraph").flatMap(node =>
-    node.getAttribute("Type") === "DualDialogue" ? directChildren(firstChild(node, "dualdialogue"), "paragraph") : [node]);
+  const flatBody = content => directChildren(content, "paragraph").flatMap(node => {
+    const dual = firstChild(node, "dualdialogue");
+    return dual ? directChildren(dual, "paragraph") : [node];
+  });
 
   function replaceKnownChildren(target, fresh, names) {
     const known = new Set(names.map(name => name.toLowerCase()));
