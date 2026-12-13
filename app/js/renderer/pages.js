@@ -90,6 +90,9 @@ window.AzkriptRenderer.pageActions = function ({
     return getLayout().scriptPageCount;
   }
   // pagination, page dock, print
+  function pageName(page) {
+    return page.kind === "title" ? "Title page" : `Page ${page.label}`;
+  }
   function renderPageDock() {
     if (!els.pageDock) return;
     const layout = getLayout();
@@ -99,11 +102,11 @@ window.AzkriptRenderer.pageActions = function ({
     if (!show) return;
     pageState.pageIndex = clamp(pageState.pageIndex, 0, pages.length - 1);
     const current = pages[pageState.pageIndex];
-    const scriptPages = getLayout().scriptPageCount;
+    const scriptPages = layout.scriptPageCount;
     els.pageDockLabel.textContent =
       current && current.kind === "title"
         ? `Title · ${scriptPages} ${scriptPages === 1 ? "page" : "pages"}`
-        : `${current ? current.label || current.number : pageState.pageIndex + 1} / ${scriptPages}`;
+        : `${current.label} / ${pages.at(-1).label}`;
     els.pagePrev.disabled = pageState.pageIndex <= 0;
     els.pageNext.disabled = pageState.pageIndex >= pages.length - 1;
     if (els.pageDots) {
@@ -111,7 +114,7 @@ window.AzkriptRenderer.pageActions = function ({
         els.pageDots.innerHTML = pages
           .map(
             (page, index) =>
-              `<button type="button" class="page-dot${index === pageState.pageIndex ? " is-active" : ""}" data-page-index="${index}" aria-label="Page ${index + 1}"></button>`,
+              `<button type="button" class="page-dot${index === pageState.pageIndex ? " is-active" : ""}" data-page-index="${index}" aria-label="${escapeHtml(pageName(page))}"></button>`,
           )
           .join("");
         $$(".page-dot", els.pageDots).forEach((dot) => {
@@ -176,12 +179,12 @@ window.AzkriptRenderer.pageActions = function ({
     const lazy = layout.pages.length > 24 && "IntersectionObserver" in window;
     const makePlaceholder = (page, index) => {
       const card = document.createElement("article"); card.className = "page-card page-lazy";
-      card.dataset.pageIndex = String(index); card.dataset.page = String(page.number || "");
+      card.dataset.pageIndex = String(index); card.dataset.page = page.label || "";
       card.style.setProperty("--page-w", `${documentSession.doc.page.width}in`);
       card.style.setProperty("--page-h", `${documentSession.doc.page.height}in`);
       card.style.zoom = String(preferences.zoom * workspaceState.fit);
-      card.setAttribute("aria-label", `${page.kind === "title" ? "Title page" : `Page ${page.number}`} preview`);
-      card.textContent = page.kind === "title" ? "Title page" : `Page ${page.number}`;
+      card.setAttribute("aria-label", `${pageName(page)} preview`);
+      card.textContent = pageName(page);
       return card;
     };
     if (lazy) pagePreviewObserver = new IntersectionObserver(entries => {
@@ -224,7 +227,8 @@ window.AzkriptRenderer.pageActions = function ({
     const spacing = LINE_SPACING_OPTIONS[preferences.lineSpacing] || LINE_SPACING_OPTIONS.normal;
     const card = document.createElement("article");
     card.className = `page-card${page.kind === "title" ? " page-card--title" : ""}${forPrint ? " print-page" : ""}`;
-    card.dataset.page = String(page.number || "");
+    card.dataset.page = page.label || "";
+    if (!forPrint) card.setAttribute("aria-label", `${pageName(page)} preview`);
     card.style.setProperty("--page-w", `${documentSession.doc.page.width}in`);
     card.style.setProperty("--page-h", `${documentSession.doc.page.height}in`);
     card.style.setProperty("--page-top", `${documentSession.doc.page.top}in`);
@@ -249,8 +253,7 @@ window.AzkriptRenderer.pageActions = function ({
       ? revisionEntry(documentSession.doc, documentSession.doc.revision.current)
       : null;
     const hf = documentSession.doc.headerFooter || {};
-    const startPage = Math.max(1, Number(hf.startingPageNumber || hf.startingPage || 1));
-    const pageNumber = page.label || ((Number(page.number) || 1) + startPage - 1);
+    const pageNumber = page.label;
     const folio = documentSession.doc.settings.pageNumbers !== false ? `${escapeHtml(String(pageNumber))}.` : "";
     const headerText =
       hf.headerText ||

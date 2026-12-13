@@ -555,10 +555,6 @@ window.AzkriptRenderer.inputEvents = function ({
     on("revisionMini", "click", (event) => {
       if (event.target.closest("[data-revision-toggle]")) productionActions.toggleRevisionMode();
     });
-    /* Ribbon actions & Azkript extended workspace controls */
-    $$("[data-ribbon-action]").forEach((btn) => {
-      btn.addEventListener("click", () => ribbonActions.handleRibbonAction(btn.dataset.ribbonAction));
-    });
     $$(".navigator-tab").forEach((tab) => {
       tab.addEventListener("click", () => planningViews.setNavigatorTab(tab.dataset.navTab));
     });
@@ -741,17 +737,12 @@ window.AzkriptRenderer.inputEvents = function ({
         modalActions.toast("Unsupported file", "Drop an FDX or FDXT screenplay.", "warning");
         return;
       }
+      const generation = documentSession.generation;
       try {
-        if (isDesktop) {
-          const filePath = desktop.pathForFile(file);
-          if (filePath) {
-            const payload = await desktop.readFile(filePath);
-            await fileActions.handleOpenDocument(payload);
-            return;
-          }
-        }
-        const text = await fileActions.readBrowserFdx(file);
-        await fileActions.handleOpenDocument({ contents: text, name: file.name });
+        const filePath = isDesktop && desktop.pathForFile(file);
+        const payload = filePath ? await desktop.readFile(filePath)
+          : { contents: await fileActions.readTextFile(file), name: file.name };
+        if (generation === documentSession.generation) await fileActions.handleOpenDocument(payload);
       } catch (error) {
         modalActions.toast("Open failed", error.message || "Could not read the dropped file.", "error");
       }

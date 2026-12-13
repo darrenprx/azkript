@@ -329,31 +329,23 @@ window.AzkriptRenderer.fileActions = function ({
       }
     }, clamp(Number(preferences.autosaveDelay) || 650, 200, 10000));
   }
-  /* Tell the writer, once per failure streak, that the local copy did not save.
-   * Autosave retries on the next edit, so repeating the toast every 650 ms would
-   * bury the message under itself; the status chip carries the alarm for as long
-   * as the condition lasts. */
-  function reportSaveFailure() {
+  // Autosaves warn once per failure streak. Respond to each explicit Save.
+  function reportSaveFailure(manual = false) {
     documentSession.saveFailed = true;
-    if (documentSession.saveFailureNotified) return;
+    if (!manual && documentSession.saveFailureNotified) return;
     documentSession.saveFailureNotified = true;
-    modalActions.toast(      "Not saved",      isDesktop        ? "Your draft could not be written to disk. Check that the folder is writable, then save again."
-        : "This browser blocked the local save — storage may be full or disabled, or you are in a private window. Export an FDX copy to keep your work.",      "error",      9000,    );
+    modalActions.toast("Not saved",
+      "This browser blocked the local save. Storage may be full or disabled. Export an FDX copy to keep your work.",
+      "error", 9000);
   }
   function saveLocal(silent = false) {
-    if (isDesktop) return saveDocument({ silent });
     clearTimeout(saveTimer);
     saveTimer = null;
     const writtenAt = persistWorkspace();
     if (!writtenAt) {
-      /* Do NOT touch savedSnapshot/dirty/lastSaved on failure: clearing them is       * what made the status chip read "Saved" while the text was gone on the       * next load. The in-memory document is untouched, so the writer can still       * export FDX or retry once storage frees up. */
-      reportSaveFailure();
+      reportSaveFailure(!silent);
       updateSaveState();
       workspaceLayout.renderMeta();
-      if (!silent) {
-        modalActions.toast(          "Save failed",          isDesktop            ? "Your draft could not be written to disk."
-            : "The browser refused to store this draft. Export an FDX copy so the work is not lost.",          "error",          9000,        );
-      }
       return Promise.resolve(false);
     }
     documentSession.saveFailed = false;
@@ -737,13 +729,13 @@ window.AzkriptRenderer.fileActions = function ({
     if (!file) return;
     const generation = documentSession.generation;
     try {
-      const text = await readBrowserFdx(file);
+      const text = await readTextFile(file);
       if (generation === documentSession.generation) await handleOpenDocument({ contents: text, name: file.name });
     } catch (error) {
       modalActions.toast("Import failed", error.message || "Could not read that file.", "error");
     }
   }
-  async function readBrowserFdx(file) {
+  async function readTextFile(file) {
     if (file.size > 64 * 1024 * 1024) throw new Error("The document is larger than the 64 MB limit.");
     const bytes = new Uint8Array(await file.arrayBuffer());
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le"
@@ -817,10 +809,7 @@ window.AzkriptRenderer.fileActions = function ({
   }
 
   async function saveDocument({ silent = false, saveAs = false, forClose = false, reviewedOutput = null } = {}) {
-    if (!isDesktop) {
-      if (forClose) return saveLocal(silent);
-      return saveLocal(silent);
-    }
+    if (!isDesktop) return saveLocal(silent);
     if (documentSession.saving) {
       if (forClose) desktop.cancelClose();
       return false;
@@ -1133,7 +1122,8 @@ window.AzkriptRenderer.fileActions = function ({
       body: `<label class="field"><span>Earlier FDX</span><input class="input" id="fdxEarlier" type="file" accept=".fdx"></label>
         <label class="field"><span>Later FDX</span><input class="input" id="fdxLater" type="file" accept=".fdx"></label>
         <p id="fdxCompareStatus" role="status"></p><div id="fdxCompareResults"></div>`,
-      actions: [{ label: "Back", onClick: backToReview }, { label: "Compare", kind: "primary", keepOpen: true, onClick: runComparison }],
+      actions: [backToReview ? { label: "Back", onClick: backToReview } : { label: "Close" },
+        { label: "Compare", kind: "primary", keepOpen: true, onClick: runComparison }],
     });
     const inputs = [$("#fdxEarlier"), $("#fdxLater")];
     const status = $("#fdxCompareStatus"), results = $("#fdxCompareResults");
@@ -1152,7 +1142,7 @@ window.AzkriptRenderer.fileActions = function ({
       status.textContent = "Reading drafts…";
       results.replaceChildren();
       try {
-        const [before, after] = await Promise.all(files.map(readBrowserFdx));
+        const [before, after] = await Promise.all(files.map(readTextFile));
         if (!stillCurrent()) return;
         const report = FDXExchange.compareFiles(before, after);
         const { changed, added, removed, ambiguous } = report.counts;
@@ -1326,6 +1316,7 @@ window.AzkriptRenderer.fileActions = function ({
     newDocument,
     onFileChosen,
     openCompatibilityInspector,
+    openFDXComparison,
     openFilePicker,
     openFileStatus,
     openNativeMetadataEditor,
@@ -1333,7 +1324,7 @@ window.AzkriptRenderer.fileActions = function ({
     openWgaDialog,
     persistPrefs,
     persistWorkspace,
-    readBrowserFdx,
+    readTextFile,
     redo,
     renderExternalChangeBanner,
     revertDocument,

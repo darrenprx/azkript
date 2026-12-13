@@ -1090,7 +1090,6 @@
       }
     }
     let current = null;
-    let cumulativeWords = 0;
     doc.paragraphs.forEach((paragraph, index) => {
       const text = paragraphText(paragraph).trim();
       if (paragraph.type === "Scene Heading") {
@@ -1143,7 +1142,6 @@
       if (current) {
         current.wordCount += wordCount(text);
         current.paragraphs += text ? 1 : 0;
-        cumulativeWords += wordCount(text);
         if (paragraph.revision) current.revisionCount += 1;
       }
     });
@@ -1159,12 +1157,8 @@
   }
 
   function getSceneForParagraph(doc, paragraphId) {
-    return getScenes(doc).find(
-      (scene) =>
-        paragraphId &&
-        scene.startIndex <= doc.paragraphs.findIndex((item) => item.id === paragraphId) &&
-        doc.paragraphs.findIndex((item) => item.id === paragraphId) < scene.endIndex,
-    );
+    const index = doc.paragraphs.findIndex(item => item.id === paragraphId);
+    return getScenes(doc).find(scene => scene.startIndex <= index && index < scene.endIndex);
   }
 
   function getLocations(doc) {
@@ -1351,6 +1345,17 @@
     paragraph.wholeParagraphRevision = true;
   }
 
+  function sceneNumberIssues(scenes) {
+    const first = new Map(), issues = [];
+    for (const scene of scenes) {
+      if (first.has(scene.number)) {
+        issues.push({severity: "warning", code: "duplicate-scene-number",
+          message: `Scenes ${first.get(scene.number)} and ${scene.index} both use number ${scene.number}.`});
+      } else first.set(scene.number, scene.index);
+    }
+    return issues;
+  }
+
   function validateDocument(doc) {
     const issues = [];
     if (!doc || typeof doc !== "object") {
@@ -1364,7 +1369,7 @@
       });
     }
     const ids = new Set();
-    let sceneHeadings = 0;
+    let sceneHeadings = 0, inSpeech = false;
     const paragraphs = doc.paragraphs || [];
     for (let index = 0; index < paragraphs.length; index += 1) {
       const paragraph = paragraphs[index];
@@ -1411,15 +1416,15 @@
           });
         }
       }
-      if (paragraph.type === "Dialogue") {
-        const previous = paragraphs[index - 1];
-        if (!previous || !["Character", "Parenthetical"].includes(previous.type)) {
-          issues.push({
-            severity: "warning",
-            code: "orphan-dialogue",
-            message: "Dialogue appears without a character cue above it.",
-          });
-        }
+      if (paragraph.type === "Character") inSpeech = true;
+      else if (paragraph.type === "Dialogue" && !inSpeech) {
+        issues.push({
+          severity: "warning",
+          code: "orphan-dialogue",
+          message: "Dialogue appears without a character cue above it.",
+        });
+      } else if (paragraph.type !== "Dialogue" && paragraph.type !== "Parenthetical") {
+        inSpeech = false;
       }
       if (paragraph.type === "Scene Heading" && paragraph.scene && paragraph.scene.omit && !paragraph.scene.notes) {
         issues.push({
@@ -1429,6 +1434,7 @@
         });
       }
     }
+    if (sceneHeadings > 1) issues.push(...sceneNumberIssues(getScenes(doc)));
     if (sceneHeadings === 0 && paragraphs.length > 1) {
       issues.push({
         severity: "info",
@@ -1498,6 +1504,7 @@
     revisionEntry,
     nextRevision,
     markRevision,
+    sceneNumberIssues,
     validateDocument,
     plainTextToHtml,
     formatDuration,

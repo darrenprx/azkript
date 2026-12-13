@@ -53,6 +53,7 @@
       layoutOptions: pageActions.layoutOptions,
       exportPDF: pageActions.exportPDF, runPreflight: pageActions.runPreflight,
       exportReviewFDX: fileActions.exportReviewFDX, saveTextFile: fileActions.saveTextFile,
+      readTextFile: fileActions.readTextFile,
       confirmDiscard: fileActions.confirmDiscard,
       loadDocument: fileActions.loadDocument, markDirty: fileActions.markDirty,
       openTableRead: () => speechActions.openReadDock(true),

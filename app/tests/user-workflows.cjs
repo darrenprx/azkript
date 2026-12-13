@@ -92,6 +92,20 @@ const url = pathToFileURL(path.join(root, 'app/index.html')).href;
     await reopened.waitForFunction(() => !document.querySelector('#appShell').classList.contains('is-loading'));
     assert.equal(await reopened.locator('#docTitle').innerText(), 'sample');
   });
+  await check('a slow file drop cannot replace a draft opened during the read', async page => {
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([''], 'late.fdx'));
+      window.azkript.pathForFile = () => 'late.fdx';
+      window.azkript.readFile = () => new Promise(resolve => { window.finishDrop = resolve; });
+      window.dispatchEvent(new DragEvent('drop', {dataTransfer:transfer, cancelable:true}));
+    });
+    await page.evaluate(() => window.__command({command:'new'}));
+    await page.evaluate(() => {
+      window.finishDrop({name:'late.fdx', contents:FDX.serialize(FDModel.sampleDocument())});
+    });
+    assert.equal(await page.locator('#docTitle').innerText(), 'Untitled Screenplay');
+  }, true);
   await check('browser import preserves UTF-16 FDX text', async page => {
     const xml = '<?xml version="1.0" encoding="UTF-16"?><FinalDraft Title="Écriture"><Content><Paragraph Type="Action"><Text>東京 😀</Text></Paragraph></Content></FinalDraft>';
     await page.locator('#fileInput').setInputFiles({ name: 'unicode.fdx', mimeType: 'application/xml',
@@ -106,6 +120,24 @@ const url = pathToFileURL(path.join(root, 'app/index.html')).href;
     await revert(page);
     assert.match(await action(page).innerText(), /AUTOSAVED/);
     assert.doesNotMatch(await action(page).innerText(), /UNSAVED/);
+  });
+  await check('a blocked browser save gives one warning on each manual attempt and keeps edits', async page => {
+    await page.evaluate(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'azkript.document.v3') throw new DOMException('Storage full', 'QuotaExceededError');
+        setItem.call(this, key, value);
+      };
+    });
+    await action(page).fill('Still here.');
+    const notices = page.locator('.toast--error:not(.is-leaving)');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await page.keyboard.press('Control+s');
+      assert.equal(await notices.count(), 1);
+      assert.equal(await action(page).innerText(), 'Still here.');
+      assert.equal(await page.locator('body.is-dirty').count(), 1);
+      await notices.click();
+    }
   });
   await check('edits during Save remain recoverable and Revert restores bytes actually saved', async page => {
     await append(page, ' SAVED-BEFORE');
@@ -234,6 +266,18 @@ const url = pathToFileURL(path.join(root, 'app/index.html')).href;
     assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('azkript.document.v3')).paragraphs.some(p => p.html.includes('PASTED'))));
     await page.keyboard.press('Control+z');
     assert.doesNotMatch(await action(page).innerText(), /PASTED/);
+  });
+  await check('screenplay help filters local tips and reports empty results', async page => {
+    await page.locator('[data-ribbon-tab="tools"]').click();
+    await page.locator('.ribbon-tab-panel:not([hidden]) [data-ribbon-command="tools-ask"]').click();
+    const search = page.locator('#appDialog input[type="search"]');
+    await search.fill('dual dialogue');
+    assert.match(await page.locator('#dialogBody').innerText(), /Ctrl\+D/);
+    assert.doesNotMatch(await page.locator('#dialogBody').innerText(), /Revision Mode/);
+    await search.fill('no such tip');
+    assert.match(await page.locator('#dialogBody').innerText(), /No matching/);
+    await search.clear();
+    assert.match(await page.locator('#dialogBody').innerText(), /Revision Mode/);
   });
   await browser.close();
   if (failures) process.exitCode = 1;

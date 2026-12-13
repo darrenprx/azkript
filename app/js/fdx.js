@@ -237,6 +237,7 @@
    * one JSON block so a round-trip is exact, while the FDX-visible parts
    * (paragraphs, scenes, revisions, page layout) stay readable by other tools. */
   const AZKRIPT_FIELDS = [
+    "author",
     "story",
     "production",
     "documentId",
@@ -746,6 +747,13 @@
       if (noteText) paragraph.note = noteText;
       if (type === "Scene Heading") {
         paragraph.scene = parseSceneProperties(node, Boolean(studio)) || undefined;
+        // An external editor can revise the printed number while leaving
+        // Azkript's issued baseline intact. Preserve both for a later reset.
+        const issued = studio?.production?.sceneNumbers?.[FDModel.toUuid(paragraph.id)];
+        const native = node.getAttribute("Number");
+        if (issued && native && native !== issued && !paragraph.scene?.number) {
+          paragraph.scene = { ...paragraph.scene, number: native };
+        }
       }
       if (dual) {
         paragraph.dualGroup = dual.group;
@@ -906,7 +914,7 @@
         formatVersion: 1,
         elements: studio && studio.elements ? { ...studio.elements, ...elements } : elements,
         title,
-        author,
+        author: privateCurrent("titlePage") ? studio.author ?? studio.titlePage?.author ?? author : author,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         titlePage: chooseNative("titlePage", titlePage),
@@ -1166,7 +1174,7 @@
     ];
     return [
       '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
-      `<FinalDraft DocumentType="Script" Template="${templateFlag}" Version="6" Title="${attr(normalized.title)}">`,
+      `<FinalDraft DocumentType="Script" Template="${templateFlag}" Version="6" Title="${textNode(normalized.title)}">`,
       /* Stable, RFC-4122-shaped id so repeated saves are identical and Final
        * Draft accepts the reference. */
       `  <DocumentRef id="${attr(normalized.documentId)}"/>`,
@@ -1495,7 +1503,7 @@
       .map(name => ({ name, label: name, detail: "Original XML is retained; unchanged native fields are preserved." }));
     const mapped = ["Screenplay paragraphs", "Element definitions and geometry", "Native text styles, font, size and colors", "Header and footer", "SmartType lists", "Dialogue continuations", "Revision sets", "Page layout", "Scene numbers", "Cast actor assignments", "Beat titles, text, colors and board positions", "Native production metadata fields"]
       .map(name => ({ name, label: name, detail: "Mapped to the editor and written to native FDX fields." }));
-    const risks = [];
+    const risks = FDModel.sceneNumberIssues(FDModel.getScenes(normalized));
     if (source?.scriptNotes?.includes(null)) risks.push({ code: "unresolved-script-note", severity: "warning", message: "Some ScriptNotes have unsupported ranges or content. They retain their original XML and may need repositioning after edits." });
     if (source && (!source.baseline || !Array.isArray(source.paragraphs) || !Array.isArray(source.paragraphBindings))) risks.push({ code: "incomplete-source", severity: "warning", message: "Retained source metadata is incomplete. Reopen the source or explicitly export a clean copy before saving." });
     for (const [name, spec] of Object.entries(normalized.elements)) if (spec.approximate) risks.push({ code: "missing-element-definition", severity: "warning", message: `${name} has no source element definition; its original type is retained with approximate display geometry.` });
@@ -1857,6 +1865,21 @@
     return FDModel.normalizeDocument(normalized);
   }
 
+  // The editor's highest mark is not the default for an unmarked run.
+  function sourceRevisionMarks(doc, nodes) {
+    const marks = new Map();
+    if (!doc.sourceFDX?.paragraphBindings) return marks;
+    const source = nodes || flatBody(firstChild(parseRoot(doc.sourceFDX.xml), 'content'));
+    source.forEach((node, i) => marks.set(doc.sourceFDX.paragraphBindings[i], {
+      highest:parseParagraphRevision(node), inherited:node.getAttribute('RevisionID'),
+    }));
+    return marks;
+  }
+
+  function reassignedRevision(p, source) {
+    return p.wholeParagraphRevision || (source && p.revision !== source.highest);
+  }
+
   // Build review documents from the fields we intend to share. In particular,
   // imported run attributes and element definitions can carry arbitrary XML.
   function reviewCopy(doc, redacted = false) {
@@ -1866,21 +1889,13 @@
       pick(spec, ['align','left','right','first','before','style','font','fontSize','spacing','leading','startsNewPage','next','tab'])]));
     const runFields = ['Font','Size','Color','Background'];
     if (!redacted) runFields.push('RevisionID');
-    // The editor stores the highest mark on the paragraph. Only the native
-    // paragraph attribute tells us what a run without its own mark inherits.
-    const sourceMarks = new Map();
-    if (!redacted && doc.sourceFDX?.paragraphBindings) {
-      const source = flatBody(firstChild(parseRoot(doc.sourceFDX.xml), 'content'));
-      source.forEach((node, i) => sourceMarks.set(doc.sourceFDX.paragraphBindings[i], {
-        highest:parseParagraphRevision(node), inherited:node.getAttribute('RevisionID'),
-      }));
-    }
+    const sourceMarks = redacted ? null : sourceRevisionMarks(doc);
     const paragraphs = doc.paragraphs.map(p => {
       const row = pick(p, ['type','dualGroup','dualSide', ...Object.keys(PARAGRAPH_FORMAT_ATTRS)]);
       if (!redacted) row.id = p.id;
       if (p.scene) row.scene = { number: numbers.get(p.id), omit: p.scene.omit, color: p.scene.color };
-      const source = sourceMarks.get(p.id);
-      const reassigned = p.wholeParagraphRevision || (source && p.revision !== source.highest);
+      const source = sourceMarks?.get(p.id);
+      const reassigned = reassignedRevision(p, source);
       const runs = htmlToRuns(p.html).map(run => {
         const attrs = pick(run.attrs || {}, runFields);
         if (run.nodeType === 'DynamicLabel') attrs.Type = run.attrs?.Type;
@@ -1972,6 +1987,8 @@
     runsToHtml,
     parse,
     serialize,
+    sourceRevisionMarks,
+    reassignedRevision,
     reviewCopy,
     serializeReview,
     compatibility,

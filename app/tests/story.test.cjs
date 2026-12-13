@@ -3,6 +3,17 @@ const {test}=require('node:test'), assert=require('node:assert/strict');
 const M=require('../js/model'),T=require('../js/story-tools'),P=require('../js/production-tools'),W=require('../js/writing-tools');
 function fixture(){const d=M.blankDocument();d.titlePage.enabled=false;d.paragraphs=[];for(let i=1;i<=3;i++)d.paragraphs.push(M.makeParagraph('Scene Heading',`INT. ROOM ${i} - DAY`),M.makeParagraph('Action',`A key is on table ${i}.`),M.makeParagraph('Character',i===2?'SAM':'MARA'),M.makeParagraph('Dialogue',`Line ${i} has a different cue.`));d.beats=[{id:'beat-one',title:'Discovery',goalPage:'12',x:24,y:24}];return M.normalizeDocument(d);}
 const scenes=d=>M.getScenes(d).map(T.id);
+test('the exported graph excludes saved scene text and retains the rewrite flag', () => {
+  let doc = fixture();
+  const [sceneId] = scenes(doc);
+  doc = T.shot(doc, {sceneId, title:'Wide'});
+  doc = T.node(doc, {sceneId, kind:'asset', title:'Key'});
+  doc.paragraphs[1].html = 'The table is empty.';
+  const graph = T.graph(doc);
+  assert.doesNotMatch(JSON.stringify(graph), /baseline|A key is on table|different cue/);
+  assert.deepEqual(graph.nodes.filter(n => n.changed).map(n => n.title), ['Wide','Key']);
+  assert.match(doc.story.shots[0].baseline, /A key is on table/);
+});
 test('revision impact follows explicit links once, even for deleted scenes and cyclic dependencies', () => {
   let d = fixture();
   const [a,b,c] = scenes(d);

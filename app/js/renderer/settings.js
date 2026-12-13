@@ -25,10 +25,10 @@ window.AzkriptRenderer.settingsActions = function ({
       eyebrow: "Tools · Collaboration",
       title: "Collaboration Files",
       body: `
-        <p class="dialog-note">Azkript works on local files. Share a draft by sending the FDX package, then merge notes manually or with ScriptCompare.</p>
+        <p class="dialog-note">Choose what to include before sharing. An archive can contain private notes and media. Comparing files leaves both drafts unchanged.</p>
         <div class="shortcut-grid" style="grid-template-columns:1fr">
-          <button type="button" class="shortcut-row" data-collab="export" style="border:0;background:transparent;text-align:left"><span>${icon("download")} Export a sharing copy</span><strong>FDX</strong></button>
-          <button type="button" class="shortcut-row" data-collab="compare" style="border:0;background:transparent;text-align:left"><span>${icon("compare")} Compare with another draft</span><strong>ScriptCompare</strong></button>
+          <button type="button" class="shortcut-row" data-collab="export" style="border:0;background:transparent;text-align:left"><span>${icon("download")} Choose a sharing copy</span><strong>FDX</strong></button>
+          <button type="button" class="shortcut-row" data-collab="compare" style="border:0;background:transparent;text-align:left"><span>${icon("compare")} Compare two FDX files</span><strong>Script Compare</strong></button>
           <button type="button" class="shortcut-row" data-collab="summary" style="border:0;background:transparent;text-align:left"><span>${icon("users")} Share the collaboration summary</span><strong>Clipboard</strong></button>
         </div>
         <p class="dialog-note">Live co-writing is not available. Share a review packet or an exported copy.</p>`,
@@ -37,10 +37,10 @@ window.AzkriptRenderer.settingsActions = function ({
     $$("[data-collab]", els.dialogBody).forEach((button) => {
       button.addEventListener("click", () => {
         const action = button.dataset.collab;
-        modalActions.closeDialog();
-        if (action === "export") fileActions.exportFDX();
-        else if (action === "compare") writingTools.openScriptCompareDialog();
+        if (action === "export") fileActions.openCompatibilityInspector(undefined, { exportCopy: true });
+        else if (action === "compare") fileActions.openFDXComparison();
         else {
+          modalActions.closeDialog();
           const stats = getStats(documentSession.doc);
           const summary = [
             `COLLABORATION SUMMARY — ${documentSession.doc.title || "Untitled Screenplay"}`,
@@ -96,13 +96,10 @@ window.AzkriptRenderer.settingsActions = function ({
   }
   function openWhatsNewDialog() {
     const items = [
-      ["Ribbon workspace", "Home, File, Edit, View, Format, Insert, Document, Tools, Production and Help now live in one Fluent ribbon."],
-      ["Quick access", "New, Open, Save, Undo, Redo and Export sit in the titlebar, one click away."],
-      ["Ribbon-native views", "Normal, Page, Speed, Scene, Cards, Beat Board, Split and Appearance controls are grouped by task."],
-      ["Production depth", "Revision sets, A-page locking, tags, target length and Format Assistant are wired into the document."],
-      ["Tracked changes", "Track edits, accept or reject them, and jump between changed blocks."],
-      ["Richer formatting", "Paragraph alignment, spacing, leading, text color and highlighter now apply to the script."],
-      ["Table read transport", "Play, stop, rewind and fast-forward from the Tools tab."],
+      ["Check a draft before sending", "File → Compatibility reopens the outgoing FDX and flags changes to text, formatting, revision marks and unmodeled XML."],
+      ["Choose a sharing copy", "Export an archive, a clean review copy or a redacted FDX. All three keep the script text, including omitted scenes."],
+      ["Compare drafts", "Tools → Script Compare checks two local FDX files without replacing your open draft. Export a summary or include excerpts."],
+      ["Review production changes", "Revision PDF packets list affected scenes, breakdown tags and linked production items."],
     ];
     modalActions.openDialog({
       eyebrow: "Help · What's New",
@@ -113,7 +110,7 @@ window.AzkriptRenderer.settingsActions = function ({
             `<div class="shortcut-row" style="align-items:flex-start"><span><strong>${escapeHtml(title)}</strong><br><span class="subtle">${escapeHtml(description)}</span></span></div>`,
         )
         .join("")}</div>`,
-      actions: [{ label: "Excellent", kind: "primary" }],
+      actions: [{ label: "Close", kind: "primary" }],
     });
   }
   function openGetHelpDialog() {

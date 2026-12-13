@@ -5,50 +5,14 @@ window.AzkriptRenderer.formatActions = function ({
   editorActions,
   editorState,
   fileActions,
-  modalActions,
   pageActions,
   preferences,
   ribbonActions,
   shared,
   workspaceLayout,
 }) {
-  const { $, els } = shared;
+  const { els } = shared;
 
-  function openParagraphFormatDialog() {
-    const active = editorActions.activeParagraph() || documentSession.doc.paragraphs[0];
-    if (!active) return;
-    modalActions.openDialog({
-      eyebrow: "Format · Alignment & Spacing",
-      title: `Format Paragraph (${active.type})`,
-      body: `
-        <div class="field-grid">
-          <label class="field"><span>Alignment</span><select id="pfAlign"><option value="">Element Default</option><option value="left"${active.alignment === "left" ? " selected" : ""}>Left</option><option value="center"${active.alignment === "center" ? " selected" : ""}>Center</option><option value="right"${active.alignment === "right" ? " selected" : ""}>Right</option></select></label>
-          <label class="field"><span>Line Spacing</span><select id="pfSpacing"><option value="1"${active.spacing === "1" ? " selected" : ""}>Single (1.0)</option><option value="1.5"${active.spacing === "1.5" ? " selected" : ""}>1.5 Lines</option><option value="2"${active.spacing === "2" ? " selected" : ""}>Double (2.0)</option></select></label>
-        </div>
-        <div class="setting-line"><div><strong>Force Page Break Before</strong><span>Start this paragraph at the top of a new page.</span></div><button type="button" class="switch ${active.pageBreakBefore ? "is-on" : ""}" id="pfPageBreak" role="switch" aria-checked="${Boolean(active.pageBreakBefore)}"><span></span></button></div>`,
-      actions: [
-        { label: "Cancel" },
-        {
-          label: "Apply",
-          kind: "primary",
-          onClick: () => {
-            active.alignment = $("#pfAlign", els.dialogBody).value;
-            active.spacing = $("#pfSpacing", els.dialogBody).value;
-            active.pageBreakBefore = $("#pfPageBreak", els.dialogBody).classList.contains("is-on");
-            const el = editorActions.paragraphElement(active.id);
-            if (el) {
-              el.style.textAlign = active.alignment || "";
-            }
-            pageActions.invalidateLayout();
-            fileActions.markDirty();
-            documentSession.history.record();
-            editorActions.decorateEditor();
-            modalActions.toast("Paragraph formatted", "Custom alignment and spacing applied.", "success", 1800);
-          },
-        },
-      ],
-    });
-    modalActions.bindDialogSwitch("pfPageBreak");  }
   /* ---------- paragraph + text formatting --------------------------- */
   function computeParagraphLineHeight(paragraph) {
     const base = paragraph.spacing === "2" ? 1.72 : paragraph.spacing === "1.5" ? 1.36 : null;

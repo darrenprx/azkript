@@ -4,13 +4,34 @@ window.FDProductionUI=function(host){
   const error=e=>toast('Production action failed',e.message||String(e),'error');
   const safe=fn=>(...args)=>{try{const result=fn(...args);if(result?.catch)result.catch(error);return result;}catch(e){error(e);}};
   function change(doc) { host.applyDocumentEdit(doc); }
-  function download(name,contents,type='text/plain'){const url=URL.createObjectURL(new Blob([contents],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  const download = (name, contents, type='text/plain') => FDX.download(name, contents, type);
   const filename=suffix=>(draft.doc.title||'screenplay').replace(/[<>:"/\\|?*]/g,'_')+suffix;
   const actions=[['locking','Locked pages and scene numbers',locking],['revisions','Revision PDF packet',revisions],['breakdown','Breakdown tags',breakdown],['handoff','Sides and department exports',handoff],['preflight','PDF preflight',preflight],['exchange','Fountain and text exchange',exchange],['read','Table-read timing and audio',read],['review','Comments and draft approval',review]];
   function hub(){openDialog({title:'Production and handoff',wide:true,body:`<div class="workspace-actions">${actions.map(([id,name])=>`<button class="btn" id="production-${id}">${E(name)}</button>`).join('')}</div>`,actions:[{label:'Close'}]});for(const[id,,fn]of actions)$('#production-'+id).onclick=safe(fn);}
-  function locking(){
-    const lock=draft.doc.production.lock;
-    openDialog({title:'Locked production pages',body:`<p>${lock?`${lock.pages.length} issued pages. Overflow uses A/B labels; deleted pages remain OMITTED.`:'Issue this draft to freeze page boundaries and scene numbers.'}</p><p>Unlock before changing page geometry or reordering issued paragraphs. Issued numbers remain stable in the editor and PDF.</p>`,actions:[{label:'Back',onClick:hub},...(lock?[{label:'Assign inserted scene numbers',onClick:safe(()=>change(T.numberScenes(draft.doc)))},{label:'Reissue current draft',onClick:safe(()=>change(T.lock(draft.doc,host.layoutOptions())))},{label:'Unlock pagination',onClick:()=>{const doc=M.cloneDocument(draft.doc);delete doc.production.lock;change(doc);}}]:[{label:'Issue and lock pages',kind:'primary',onClick:safe(()=>{change(T.lock(draft.doc,host.layoutOptions()));toast('Production pages locked','Issued page boundaries and scene numbers are saved with this draft.','success');})}])]});
+  function unlock() {
+    const doc = M.cloneDocument(draft.doc);
+    delete doc.production.lock;
+    change(doc);
+    toast('Pages unlocked', 'Dynamic pagination restored.', 'success');
+  }
+  function locking() {
+    const lock = draft.doc.production.lock;
+    const issue = safe(() => {
+      change(T.lock(draft.doc,host.layoutOptions()));
+      toast('Production pages locked', 'Issued page boundaries and scene numbers are saved with this draft.', 'success');
+    });
+    const description = lock
+      ? `${lock.pages.length} issued pages. Overflow uses A/B labels. Deleted pages remain OMITTED. Reissuing replaces the baseline for the entire draft.`
+      : 'Issue this draft to freeze page boundaries and scene numbers.';
+    openDialog({
+      title:'Locked production pages',
+      body:`<p>${description}</p><p>Unlock before changing page geometry or reordering issued paragraphs. Issued numbers remain stable in the editor and PDF.</p>`,
+      actions:[{label:'Back',onClick:hub}, ...(lock ? [
+        {label:'Assign inserted scene numbers',onClick:safe(() => change(T.numberScenes(draft.doc)))},
+        {label:'Reissue current draft',onClick:issue},
+        {label:'Unlock pagination',onClick:unlock},
+      ] : [{label:'Issue and lock pages',kind:'primary',onClick:issue}])],
+    });
   }
   function revisions() {
     const packet = T.revisions(draft.doc, host.layoutOptions());
@@ -65,8 +86,24 @@ window.FDProductionUI=function(host){
       $('#exchangePreview').innerHTML = `<p>${preview.doc.paragraphs.length} paragraphs</p><ul>${warnings}</ul>${paragraphs}`;
     }
     openDialog({title:'Fountain and structured text',wide:true,body:`<label class="field"><span>Format</span><select class="input" id="exchangeFormat"><option value="fountain">Fountain</option><option value="structured">Structured plain text (exact element types)</option></select></label><label class="field"><span>Import file</span><input class="input" type="file" id="exchangeFile" accept=".fountain,.txt,text/plain"></label><label class="field"><span>Import text</span><textarea class="input" id="exchangeText" rows="9"></textarea></label><div id="exchangePreview" class="workspace-results"></div>`,actions:[{label:'Back',onClick:hub},{label:'Export current draft',keepOpen:true,onClick:()=>download(filename($('#exchangeFormat').value==='fountain'?'.fountain':'-structured.txt'),T.exportText(draft.doc,$('#exchangeFormat').value))},{label:'Preview import',keepOpen:true,onClick:safe(previewImport)},{label:'Apply previewed import',kind:'primary',keepOpen:true,onClick:safe(async()=>{if(!preview||version!==draft.editVersion)throw new Error('Preview the import again before applying.');if(!(await host.confirmDiscard('Import replaces this draft.')))return;const next=preview.doc;closeDialog(()=>{if (draft.editVersion !== version) return; if (host.loadDocument(next,{path:null,dirty:true,clearRecovery:true})) host.markDirty();});})}]});
-    $('#exchangeFile').onchange=safe(async e=>{const f=e.target.files[0];if(f.size>5e6)throw new Error('Text imports are limited to 5 MB.');$('#exchangeText').value=await f.text();preview=null;});
-    for(const selector of ['#exchangeText','#exchangeFormat'])$(selector).oninput=()=>{preview=null;$('#exchangePreview').textContent='Preview required after changing input.';};
+    const input = $('#exchangeText');
+    let pendingFile;
+    function invalidatePreview() {
+      preview = null;
+      $('#exchangePreview').textContent = 'Preview required after changing input.';
+    }
+    $('#exchangeFile').onchange=safe(async event => {
+      const file = event.target.files[0];
+      if (!file) return;
+      pendingFile = file;
+      invalidatePreview();
+      input.value = '';
+      if (file.size > 5e6) throw new Error('Text imports are limited to 5 MB.');
+      const source = await host.readTextFile(file);
+      if (pendingFile === file) input.value = source;
+    });
+    input.oninput = () => { pendingFile = null; invalidatePreview(); };
+    $('#exchangeFormat').oninput = invalidatePreview;
   }
   function read() {
     const plan=T.readPlan(draft.doc), settings=draft.doc.production.read||{};
@@ -111,14 +148,23 @@ window.FDProductionUI=function(host){
       })}]:[])]});
   }
   function review(){const data=draft.doc.production.review||{comments:[]},scope=draft.doc.paragraphs.find(p=>p.id===editorState.selectedId),scene=scope?M.getSceneForParagraph(draft.doc,scope.id):null;
-    openDialog({title:'Comments and draft approval',wide:true,body:`<p>${T.approvalValid(draft.doc)?'Approved by '+E(data.approval.author):data.approval?'Approval outdated: draft content changed.':'Draft has no current approval.'}</p><p>Local review roles control actions in review packets. Reviewer names are self-reported.</p><label class="field"><span>Reviewer name</span><input class="input" id="reviewAuthor" maxlength="100"></label><label class="field"><span>Review permission</span><select class="input" id="reviewRole"><option value="reader">Read only</option><option value="commenter" selected>Comment</option><option value="approver">Comment and approve</option></select></label><label class="field"><span>Comment scope</span><select class="input" id="reviewScope"><option value="paragraph">Selected paragraph</option><option value="scene">Current scene</option><option value="draft">Entire draft</option></select></label><label class="field"><span>Comment on ${scope?'selected paragraph':'draft'}</span><textarea class="input" id="reviewComment" rows="3"></textarea></label><label class="field"><span>Open review packet or response</span><input class="input" id="reviewFile" type="file" accept=".azkreview,.azkresponse,application/json"></label><div class="workspace-results">${data.comments.map((c,i)=>`<div><strong>${E(c.author)} · ${c.resolved?'Resolved':'Open'}</strong><p>${E(c.quote||'Entire draft')}</p><p>${E(c.body)}</p>${c.paragraphId?draft.doc.paragraphs.some(p=>M.toUuid(p.id)===c.paragraphId)?`<button class="btn" data-review-jump="${E(c.paragraphId)}">Go to reference</button>`:'<p>Reference no longer exists.</p>':''}<button class="btn" data-resolve="${i}">${c.resolved?'Reopen':'Resolve'}</button></div>`).join('')||'No comments yet.'}</div>`,actions:[{label:'Back',onClick:hub},{label:'Add comment',keepOpen:true,onClick:safe(()=>{change(T.comment(draft.doc,{paragraphId:$('#reviewScope').value==='draft'?'':$('#reviewScope').value==='scene'?scene?.id:scope?.id,quote:$('#reviewScope').value==='draft'?'':$('#reviewScope').value==='scene'?scene?.heading:scope?M.paragraphText(scope).slice(0,300):''},$('#reviewComment').value,$('#reviewAuthor').value,$('#reviewRole').value));review();})},{label:'Approve draft as owner',keepOpen:true,onClick:safe(()=>{change(T.approve(draft.doc,$('#reviewAuthor').value,'owner'));review();})},{label:'Export review packet',keepOpen:true,onClick:safe(()=>{const result=T.invite(draft.doc,$('#reviewRole').value);change(result.doc);download(filename('.azkreview'),JSON.stringify(result.packet,null,2),'application/json');})},{label:'Export clean review FDX',keepOpen:true,onClick:()=>host.exportReviewFDX()}]});
+    openDialog({title:'Comments and draft approval',wide:true,body:`<p>${T.approvalValid(draft.doc)?'Approved by '+E(data.approval.author):data.approval?'Approval outdated: draft content changed.':'Draft has no current approval.'}</p><p>Local review roles control actions in review packets. Reviewer names are self-reported.</p><label class="field"><span>Reviewer name</span><input class="input" id="reviewAuthor" maxlength="100"></label><label class="field"><span>Review permission</span><select class="input" id="reviewRole"><option value="reader">Read only</option><option value="commenter" selected>Comment</option><option value="approver">Comment or approve</option></select></label><label class="field"><span>Comment scope</span><select class="input" id="reviewScope"><option value="paragraph">Selected paragraph</option><option value="scene">Current scene</option><option value="draft">Entire draft</option></select></label><label class="field"><span>Comment on ${scope?'selected paragraph':'draft'}</span><textarea class="input" id="reviewComment" rows="3"></textarea></label><label class="field"><span>Open review packet or response</span><input class="input" id="reviewFile" type="file" accept=".azkreview,.azkresponse,application/json"></label><div class="workspace-results">${data.comments.map((c,i)=>`<div><strong>${E(c.author)} · ${c.resolved?'Resolved':'Open'}</strong><p>${E(c.quote||'Entire draft')}</p><p>${E(c.body)}</p>${c.paragraphId?draft.doc.paragraphs.some(p=>M.toUuid(p.id)===c.paragraphId)?`<button class="btn" data-review-jump="${E(c.paragraphId)}">Go to reference</button>`:'<p>Reference no longer exists.</p>':''}<button class="btn" data-resolve="${i}">${c.resolved?'Reopen':'Resolve'}</button></div>`).join('')||'No comments yet.'}</div>`,actions:[{label:'Back',onClick:hub},{label:'Add comment',keepOpen:true,onClick:safe(()=>{change(T.comment(draft.doc,{paragraphId:$('#reviewScope').value==='draft'?'':$('#reviewScope').value==='scene'?scene?.id:scope?.id,quote:$('#reviewScope').value==='draft'?'':$('#reviewScope').value==='scene'?scene?.heading:scope?M.paragraphText(scope).slice(0,300):''},$('#reviewComment').value,$('#reviewAuthor').value,$('#reviewRole').value));review();})},{label:'Approve draft as owner',keepOpen:true,onClick:safe(()=>{change(T.approve(draft.doc,$('#reviewAuthor').value,'owner'));review();})},{label:'Export review packet',keepOpen:true,onClick:safe(()=>{const result=T.invite(draft.doc,$('#reviewRole').value);change(result.doc);download(filename('.azkreview'),JSON.stringify(result.packet,null,2),'application/json');})},{label:'Export clean review FDX',keepOpen:true,onClick:()=>host.exportReviewFDX()}]});
     document.querySelectorAll('[data-resolve]').forEach(b=>b.onclick=()=>{const next=M.cloneDocument(draft.doc);next.production.review.comments[Number(b.dataset.resolve)].resolved=!next.production.review.comments[Number(b.dataset.resolve)].resolved;delete next.production.review.approval;change(next);review();});
     document.querySelectorAll('[data-review-jump]').forEach(b=>b.onclick=()=>{const p=draft.doc.paragraphs.find(p=>M.toUuid(p.id)===b.dataset.reviewJump);if(p)closeDialog(()=>host.focusParagraph(p.id,'start'));});
-    $('#reviewFile').onchange=safe(async e=>{const f=e.target.files[0];if(f.size>10e6)throw new Error('Review file exceeds 10 MB.');const packet=JSON.parse(await f.text());if(packet.kind==='azkript-response'){change(T.applyResponse(draft.doc,packet));review();}else openPacket(packet);});
+    $('#reviewFile').onchange=safe(async event => {
+      const input = event.target, file = input.files[0], version = draft.editVersion;
+      if (!file) return;
+      if (file.size > 10e6) throw new Error('Review file exceeds 10 MB.');
+      const source = await host.readTextFile(file);
+      if (!input.closest('dialog[open]') || !input.isConnected || input.files[0] !== file || draft.editVersion !== version) return;
+      const packet = JSON.parse(source);
+      if (packet.kind === 'azkript-response') { change(T.applyResponse(draft.doc,packet)); review(); }
+      else openPacket(packet);
+    });
   }
   function openPacket(packet){T.validatePacket(packet);const doc=M.normalizeDocument(packet.draft),role=packet.role;
     openDialog({title:'Review copy: '+doc.title,wide:true,body:`<p>Permission: ${E(role)}. The screenplay is read only.</p><div class="workspace-results"><pre>${E(doc.paragraphs.map(M.paragraphText).join('\n\n'))}</pre></div><label class="field"><span>Reviewer name</span><input class="input" id="packetAuthor"></label><label class="field"><span>Scope</span><select class="input" id="packetScope"><option value="">Entire draft</option>${doc.paragraphs.map(p=>`<option value="${E(p.id)}">${E(M.paragraphText(p).slice(0,100))}</option>`).join('')}</select></label><label class="field"><span>Comment</span><textarea class="input" id="packetComment" ${role==='reader'?'disabled':''}></textarea></label>${role==='approver'?'<label><input type="checkbox" id="packetApproval"> Approve this draft</label>':''}`,actions:[{label:'Close'},{label:'Export review response',keepOpen:true,onClick:safe(()=>{const response=T.respond(packet,{author:$('#packetAuthor').value,paragraphId:$('#packetScope').value,body:$('#packetComment').value,approve:!!$('#packetApproval')?.checked});download(doc.title.replace(/[<>:"/\\|?*]/g,'_')+'.azkresponse',JSON.stringify(response,null,2),'application/json');})}]});
   }
   const button=document.createElement('button');button.id='productionToolsButton';button.type='button';button.className='icon-btn icon-btn--quiet';button.setAttribute('aria-label','Production and handoff');button.dataset.tooltip='Production and handoff';button.innerHTML='<svg><use href="#i-scene"></use></svg>';button.onclick=hub;$('.titlebar__actions').insertBefore(button,$('#workspaceButton'));
-  return {locking:safe(locking),exchange:safe(exchange),review:safe(review),commands:()=>[{id:'production-hub',label:'Production and handoff tools',group:'Production',icon:'scene',run:hub},...actions.map(([id,name,run])=>({id:'production-'+id,label:name,group:'Production',icon:'scene',run:safe(run)}))]};
+  return {locking:safe(locking),revisions:safe(revisions),unlock,exchange:safe(exchange),review:safe(review),commands:()=>[{id:'production-hub',label:'Production and handoff tools',group:'Production',icon:'scene',run:hub},...actions.map(([id,name,run])=>({id:'production-'+id,label:name,group:'Production',icon:'scene',run:safe(run)}))]};
 };

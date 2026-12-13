@@ -121,7 +121,7 @@ const { _electron } = require(path.join(root, 'node_modules/playwright-core'));
     // These dialogs use distinct markup around switches; checking the backend
     // catches an unlabeled control even when its visual text looks correct.
     for (const label of ['Header and Footer setup', 'Mores and Continueds', 'Page Watermark',
-      'SmartType autocomplete lists', 'Highlight Characters in Script', 'Lock Pages / A-Pages']) {
+      'SmartType autocomplete lists', 'Highlight Characters in Script', 'Lock Pages']) {
       await page.keyboard.press('Control+k');
       await page.waitForFunction(() => document.querySelector('#commandDialog').open);
       await page.locator('#commandInput').fill(label);
@@ -129,7 +129,7 @@ const { _electron } = require(path.join(root, 'node_modules/playwright-core'));
       await page.waitForFunction(() => document.querySelector('#appDialog').open);
       const dialogNode = (await tree()).find(n => n.role?.value === 'dialog');
       assert.ok(dialogNode?.name?.value?.trim(), label + ' dialog must have a spoken title');
-      if(label==='Lock Pages / A-Pages'){
+      if(label==='Lock Pages'){
         const action=(await tree()).find(n=>n.role?.value==='button'&&n.name?.value==='Issue and lock pages');
         assert.ok(action,'production locking must expose its named issue action');
         const button=page.getByRole('button',{name:'Issue and lock pages',exact:true});await button.focus();

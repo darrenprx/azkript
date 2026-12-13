@@ -17,7 +17,7 @@ window.AzkriptRenderer.writingTools = function ({
   workspaceState,
 }) {
   const { TAG_CATEGORIES, DEFAULT_MACROS } = FDModel;
-  const { $, $$, ELEMENTS, els, escapeHtml, getCharacters, getScenes, getStats, icon, makeParagraph, paragraphText, sampleDocument, uid, validateDocument } = shared;
+  const { $, $$, ELEMENTS, els, escapeHtml, getCharacters, getScenes, getStats, icon, makeParagraph, paragraphText, uid, validateDocument } = shared;
 
   function openAltDialogueDialog() {
     const active = editorActions.activeParagraph() || documentSession.doc.paragraphs.find((p) => p.type === "Dialogue") || documentSession.doc.paragraphs[0];
@@ -474,36 +474,6 @@ window.AzkriptRenderer.writingTools = function ({
       ],
     });
   }
-  function openScriptCompareDialog() {
-    const sample = sampleDocument();
-    const currentLines = documentSession.doc.paragraphs.map((p) => `[${p.type}] ${paragraphText(p)}`);
-    const baselineLines = sample.paragraphs.map((p) => `[${p.type}] ${paragraphText(p)}`);
-    const added = currentLines.filter((l) => !baselineLines.includes(l));
-    const removed = baselineLines.filter((l) => !currentLines.includes(l));
-    modalActions.openDialog({
-      eyebrow: "Tools · ScriptCompare",
-      title: "ScriptCompare — Draft Diff Analysis",
-      wide: true,
-      body: `
-        <div class="stat-grid" style="padding:0;grid-template-columns:repeat(3,1fr);margin-bottom:12px">
-          <div class="stat-card"><strong>${documentSession.doc.paragraphs.length}</strong><span>Current Blocks</span></div>
-          <div class="stat-card"><strong>+${added.length}</strong><span>Added / Modified</span></div>
-          <div class="stat-card"><strong>-${removed.length}</strong><span>Removed vs Baseline</span></div>
-        </div>
-        <div class="shortcut-grid" style="grid-template-columns:1fr;max-height:280px;overflow:auto">
-          ${added
-            .slice(0, 12)
-            .map((line) => `<div class="shortcut-row" style="border-left:3px solid #107c41"><span>${escapeHtml(speechActions.truncate(line, 86))}</span><kbd>ADDED</kbd></div>`)
-            .join("")}
-          ${removed
-            .slice(0, 12)
-            .map((line) => `<div class="shortcut-row" style="border-left:3px solid #c50f1f"><span>${escapeHtml(speechActions.truncate(line, 86))}</span><kbd>REMOVED</kbd></div>`)
-            .join("")}
-          ${!added.length && !removed.length ? `<div class="shortcut-row"><span>Current script matches the baseline reference draft identically.</span><kbd>Identical</kbd></div>` : ""}
-        </div>`,
-      actions: [{ label: "Close", kind: "primary" }],
-    });
-  }
   function openWritingStatsDialog() {
     const stats = getStats(documentSession.doc);
     const pages = pageActions.pageCount();
@@ -534,9 +504,11 @@ window.AzkriptRenderer.writingTools = function ({
   }
   function openAskFdDialog() {
     modalActions.openDialog({
-      eyebrow: "Help · Screenplay Help",      title: "Screenwriting & Formatting Assistant",
+      eyebrow: "Help",
+      title: "Writing tips",
       body: `
-        <label class="field"><span>Ask a question about screenplay format or Azkript tools</span><input id="askFdQuery" type="search" placeholder="e.g. How do I write a montage, dual dialogue, or intercut?"></label>
+        <label class="field"><span>Search writing tips</span><input id="tipSearch" type="search" placeholder="Dual dialogue, tags, revisions…"></label>
+        <p id="noTips" role="status" hidden>No matching tips. Try a different keyword.</p>
         <div class="shortcut-grid" style="grid-template-columns:1fr;margin-top:8px">
           <div class="shortcut-row"><span><strong>Dual Dialogue:</strong> Select a Character or Dialogue block and click Dual Dialogue (Ctrl+D) to place two speakers side by side.</span><kbd>Ctrl+D</kbd></div>
           <div class="shortcut-row"><span><strong>Alternate Dialogue:</strong> Click Alt Dialogue (+ Alt) in the Ribbon to store multiple takes inside any Dialogue block.</span><kbd>Alt Takes</kbd></div>
@@ -545,6 +517,12 @@ window.AzkriptRenderer.writingTools = function ({
           <div class="shortcut-row"><span><strong>Revision Mode:</strong> Turn on Revision Mode (Ctrl+Alt+V) to mark edited lines with industry-standard revision colors and asterisks.</span><kbd>Ctrl+Alt+V</kbd></div>
         </div>`,
       actions: [{ label: "Got it", kind: "primary" }],
+    });
+    const tips = $$(".shortcut-row", els.dialogBody);
+    $("#tipSearch").addEventListener("input", event => {
+      const query = event.target.value.trim().toLowerCase();
+      for (const tip of tips) tip.hidden = !tip.textContent.toLowerCase().includes(query);
+      $("#noTips").hidden = tips.some(tip => !tip.hidden);
     });
   }
   function openHighlightCharactersDialog() {
@@ -1004,7 +982,6 @@ window.AzkriptRenderer.writingTools = function ({
     openNonSpeakingDialog,
     openReformatDialog,
     openRenameCharacterDialog,
-    openScriptCompareDialog,
     openSmartTypeDialog,
     openTagsDialog,
     openWritingReliability,

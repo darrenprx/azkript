@@ -109,26 +109,41 @@
     return [enabled, current, history.map(entry => [entry.id, entry.name, entry.hex, entry.pageColor])];
   }
 
-  function paragraphRevision(paragraph, lengths = true) {
+  function paragraphRevision(paragraph, source, lengths = true) {
     const runs = [];
+    const reassigned = FDX.reassignedRevision(paragraph, source);
+    const inherited = source ? source.inherited : paragraph.revision;
     for (const run of FDX.htmlToRuns(paragraph.html)) {
-      const revision = Number(paragraph.wholeParagraphRevision ? paragraph.revision : run.attrs?.RevisionID ?? paragraph.revision) || 0;
+      const revision = Number(reassigned ? paragraph.revision : run.attrs?.RevisionID ?? inherited) || 0;
       if (runs.at(-1)?.revision === revision) runs.at(-1).length += run.text.length;
       else runs.push({ revision, length: run.text.length });
     }
     return [paragraph.revision, lengths ? runs : runs.map(run => run.revision)];
   }
 
-  function compareScreenplay(before, after) {
+  function compareScreenplay(before, after, outgoing) {
+    const oldMarks = FDX.sourceRevisionMarks(before);
+    const newMarks = FDX.sourceRevisionMarks(after, outgoing?.paragraphs);
+    const numbers = new Map(model.getScenes(before).map(scene => [scene.id, scene.number]));
+    const reopenedNumbers = new Map(model.getScenes(after).map(scene => [scene.id, scene.number]));
+    const issued = Object.keys(before.production.sceneNumbers || {}).length > 0;
+    function sameScene(a, b, index) {
+      if (Boolean(a.scene?.omit) !== Boolean(b.scene?.omit)) return false;
+      const expected = numbers.get(a.id);
+      if (expected !== reopenedNumbers.get(b.id)) return false;
+      if (!expected || !outgoing) return true;
+      const native = outgoing.paragraphs[index]?.getAttribute('Number');
+      return native ? native === expected : !issued || b.scene?.number === expected;
+    }
     const fields = [
       ['Screenplay content', (a, b) => a.type === b.type && model.paragraphText(a) === model.paragraphText(b)],
       ['Paragraph and inline formatting', (a, b) => same(paragraphFormat(a), paragraphFormat(b))],
-      ['Paragraph revision marks', (a, b) => same(paragraphRevision(a), paragraphRevision(b))],
+      ['Paragraph revision marks', (a, b) => same(paragraphRevision(a, oldMarks.get(a.id)), paragraphRevision(b, newMarks.get(b.id)))],
       ['ScriptNotes', (a, b) => (a.note || '') === (b.note || '')],
-      ['Scene numbers and omissions', (a, b) => (a.scene?.number || '') === (b.scene?.number || '') && Boolean(a.scene?.omit) === Boolean(b.scene?.omit)],
+      ['Scene numbers and omissions', sameScene],
     ];
     const checked = fields.map(([label, check]) => ({ label, retained: before.paragraphs.length === after.paragraphs.length &&
-      before.paragraphs.every((paragraph, index) => check(paragraph, after.paragraphs[index])) }));
+      before.paragraphs.every((paragraph, index) => check(paragraph, after.paragraphs[index], index)) }));
     checked.push({ label: 'Revision sets', retained: same(revisionFields(before), revisionFields(after)) });
     return checked;
   }
@@ -136,7 +151,7 @@
   function reviewOutput(doc, contents = FDX.serialize(doc), previous = doc.sourceFDX) {
     const outgoing = FDX.exchangeStructure(contents);
     const reopened = outgoing.readDocument();
-    const checked = compareScreenplay(doc, reopened);
+    const checked = compareScreenplay(doc, reopened, outgoing);
     return { contents, checked, opaque: opaqueLosses(doc, contents, previous, outgoing), issues: outgoing.issues,
       hasAzkriptData: reopened.meta.azkriptData };
   }
@@ -161,8 +176,10 @@
   function readComparison(contents) {
     const structure = FDX.exchangeStructure(contents);
     const doc = structure.readDocument();
+    const marks = FDX.sourceRevisionMarks(doc, structure.paragraphs);
     const paragraphs = doc.paragraphs.map((paragraph, index) => ({
       paragraph, id: structure.paragraphs[index]?.getAttribute('id'),
+      mark: marks.get(paragraph.id), number: structure.paragraphs[index]?.getAttribute('Number'),
       body: [paragraph.type, model.paragraphText(paragraph)],
     }));
     const scenes = [];
@@ -171,7 +188,8 @@
         const heading = row.paragraph.type === 'Scene Heading';
         const label = heading ? row.body[1].trim() || 'Untitled scene' : 'Opening paragraphs';
         scenes.push({ label, id: heading ? row.id : null, opening: !heading,
-          number: row.paragraph.scene?.number || '', omitted: Boolean(row.paragraph.scene?.omit), rows: [] });
+          number: row.number || row.paragraph.scene?.number || '',
+          override: row.paragraph.scene?.number || row.number || '', omitted: Boolean(row.paragraph.scene?.omit), rows: [] });
       }
       scenes.at(-1).rows.push(row);
     }
@@ -224,14 +242,14 @@
     const differs = check => Array.from(pairs).some(([index, { previous }]) => {
       const old = before.rows[previous], next = after.rows[index];
       const sameText = old.body[1] === next.body[1];
-      return !same(check(old.paragraph, sameText), check(next.paragraph, sameText));
+      return !same(check(old, sameText), check(next, sameText));
     });
     if (orderChanged) changes.push('Order');
     if (contentChanged) changes.push('Screenplay text or element type');
-    if (differs(paragraphFormat)) changes.push('Formatting');
-    if (differs(paragraphRevision)) changes.push('Revision marks');
-    if (differs(p => p.note)) changes.push('ScriptNotes');
-    if (before.number !== after.number) changes.push('Scene number');
+    if (differs((row, lengths) => paragraphFormat(row.paragraph, lengths))) changes.push('Formatting');
+    if (differs((row, lengths) => paragraphRevision(row.paragraph, row.mark, lengths))) changes.push('Revision marks');
+    if (differs(row => row.paragraph.note)) changes.push('ScriptNotes');
+    if (before.number !== after.number || before.override !== after.override) changes.push('Scene number');
     if (before.omitted !== after.omitted) changes.push(after.omitted ? 'Omitted' : 'Restored');
     const firstChange = contentChanged ? before.body.findIndex((row, index) => !same(row, after.body[index])) : -1;
     const start = firstChange < 0 ? before.body.length : firstChange;
@@ -252,8 +270,8 @@
       result.counts[kind]++;
       result.events.push({ kind, ...event });
     };
-    const sceneSignature = scene => [scene.body, scene.number, scene.omitted,
-      scene.rows.map(row => [paragraphFormat(row.paragraph), paragraphRevision(row.paragraph), row.paragraph.note])];
+    const sceneSignature = scene => [scene.body, scene.number, scene.override, scene.omitted,
+      scene.rows.map(row => [paragraphFormat(row.paragraph), paragraphRevision(row.paragraph, row.mark), row.paragraph.note])];
     const oldIDs = new Set(old.map(scene => scene.id).filter(Boolean)), newIDs = new Set(next.map(scene => scene.id).filter(Boolean));
     const sharedIDs = (scenes, ids) => scenes.map(scene => scene.id).filter(id => ids.has(id));
     if (old.length === next.length && same(sharedIDs(old, newIDs), sharedIDs(next, oldIDs)) &&

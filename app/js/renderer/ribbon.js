@@ -5,6 +5,7 @@ window.AzkriptRenderer.ribbonActions = function ({
   documentSession,
   editorActions,
   editorState,
+  featurePanels,
   fileActions,
   findActions,
   formatActions,
@@ -578,7 +579,7 @@ window.AzkriptRenderer.ribbonActions = function ({
         label: "Tools",
         rows: [
           [
-            rb.large("tools-collaboration", "Collaboration Files", "collab", { tip: "Share and merge screenplay files" }),
+            rb.large("tools-collaboration", "Collaboration Files", "collab", { tip: "Choose a sharing copy or compare drafts" }),
             rb.split("tools-combine-reports", "Combine Reports", "combine", "combine-reports", { large: true, tip: "Combine script reports" }),
             rb.large("tools-format-assistant", "Format Assistant", "check-circle", { tip: "Check screenplay formatting" }),
             rb.large("tools-script-compare", "Script Compare", "compare", { tip: "Compare two drafts" }),
@@ -597,7 +598,7 @@ window.AzkriptRenderer.ribbonActions = function ({
               rb.small("tools-show-navigator", "Show Navigator", "panel", { tip: "Show the navigator" }),
               rb.small("tools-sprint", "Sprint Timer", "timer", { tip: "Start the sprint timer" }),
               rb.small("tools-options", "Options", "settings", { tip: "Azkript settings" }),
-              rb.small("tools-ask", "Ask Azkript", "sparkle", { tip: "Ask the writing assistant" }),
+              rb.small("tools-ask", "Writing Tips", "sparkle", { tip: "Search screenplay tips" }),
             ),
           ],
         ],
@@ -636,10 +637,9 @@ window.AzkriptRenderer.ribbonActions = function ({
           [
             rb.large("prod-lock-pages", "Lock Pages", "lock", { tip: "Lock pages for production" }),
             rb.col(
-              rb.small("prod-unlock-a-pages", "Unlock A pages", "unlock", { tip: "Unlock all A-pages" }),
+              rb.small("prod-revision-packet", "Revision packet", "revision", { tip: "Compare changed pages with the issued draft" }),
               rb.small("prod-unlock-all-pages", "Unlock all pages", "unlock", { tip: "Remove every page lock" }),
             ),
-            rb.split("prod-locking-tools", "Locking Tools", "lock", "locking-tools", { tip: "Page locking tools" }),
           ],
         ],
       },
@@ -939,15 +939,6 @@ window.AzkriptRenderer.ribbonActions = function ({
         { label: "Split vertically", icon: "split", run: () => editorActions.toggleSplitView(true, "vertical") },
         { label: "Split horizontally", icon: "split-h", run: () => editorActions.toggleSplitView(true, "horizontal") },
         { label: "Swap panes", icon: "replace", run: () => editorActions.swapSplitPanes() },
-      ],
-    },
-    "locking-tools": {
-      items: [
-        { label: "Relock Pages", icon: "lock", run: () => productionActions.lockAllPages() },
-        { label: "Adjust Locked Page…", icon: "settings", run: () => productionActions.openLockPagesDialog() },
-        { label: "Edit Locked Page Number…", icon: "scene-number", run: () => productionActions.openLockedPageNumberDialog() },
-        { label: "Lock New Page", icon: "lock", run: () => productionActions.lockAllPages() },
-        { label: "Unlock Page", icon: "unlock", run: () => productionActions.unlockAPages() },
       ],
     },
     "combine-reports": {
@@ -1258,7 +1249,8 @@ window.AzkriptRenderer.ribbonActions = function ({
   const RIBBON_DISABLED = {
     "edit-undo": () => !documentSession.history || !documentSession.history.past.length,
     "edit-redo": () => !documentSession.history || !documentSession.history.future.length,
-    "edit-paste": () => false,
+    "prod-revision-packet": () => !documentSession.doc.production.lock,
+    "prod-unlock-all-pages": () => !documentSession.doc.production.lock,
     "prod-clear-revised": () => {
       const paragraph = editorActions.activeParagraph();
       return !paragraph || !paragraph.revision;
@@ -1285,12 +1277,7 @@ window.AzkriptRenderer.ribbonActions = function ({
       });
     }
     for (const [command, getter] of Object.entries(RIBBON_DISABLED)) {
-      let disabled = false;
-      try {
-        disabled = Boolean(getter());
-      } catch {
-        disabled = true;
-      }
+      const disabled = Boolean(getter());
       $$(`[data-ribbon-command="${command}"]`).forEach((control) => {
         control.disabled = disabled;
       });
@@ -1397,10 +1384,6 @@ window.AzkriptRenderer.ribbonActions = function ({
       workspaceState.cardMode = "summary";
       workspaceLayout.setView("navigator");
     },
-    "view-cards-script": () => {
-      workspaceState.cardMode = "script";
-      workspaceLayout.setView("navigator");
-    },
     "view-beatboard": () => workspaceLayout.setView("beatboard"),
     "view-toggle-outline": () => editorActions.toggleOutlineLayer(),
     "view-toggle-outline-script": () => workspaceLayout.toggleOutlineInScript(),
@@ -1410,7 +1393,6 @@ window.AzkriptRenderer.ribbonActions = function ({
     "view-toggle-ruler": () => editorActions.toggleRulerLayer(),
     "view-toggle-invisibles": () => workspaceLayout.toggleInvisibles(),
     "view-toggle-navigator": () => workspaceLayout.toggleNavigatorPanel(),
-    "view-split-toggle": () => editorActions.toggleSplitView(),
     "view-split-off": () => editorActions.toggleSplitView(false),
     "view-split-v": () => editorActions.toggleSplitView(true, "vertical"),
     "view-split-h": () => editorActions.toggleSplitView(true, "horizontal"),
@@ -1426,7 +1408,6 @@ window.AzkriptRenderer.ribbonActions = function ({
     "view-appearance-midnight": () => workspaceLayout.applyTheme("midnight"),
     /* format */
     "format-element-settings": () => editorActions.openElementSettings(),
-    "format-element-options": () => editorActions.openElementSettings(),
     "format-cast-list": () => planningViews.openCastListOptions(),
     "format-dual": () => editorActions.toggleDualDialogue(),
     "format-highlight-characters": () => writingTools.openHighlightCharactersDialog(),
@@ -1480,7 +1461,7 @@ window.AzkriptRenderer.ribbonActions = function ({
     "tools-collaboration": () => settingsActions.openCollaborationDialog(),
     "tools-combine-reports": () => planningViews.openCombineReportsDialog(),
     "tools-format-assistant": () => writingTools.openFormatAssistantDialog(),
-    "tools-script-compare": () => writingTools.openScriptCompareDialog(),
+    "tools-script-compare": () => fileActions.openFDXComparison(),
     "tools-reformat": () => writingTools.openReformatDialog(),
     "tools-writing-stats": () => writingTools.openWritingStatsDialog(),
     "tools-names": () => writingTools.openNamesDatabaseDialog(),
@@ -1527,9 +1508,8 @@ window.AzkriptRenderer.ribbonActions = function ({
     "prod-prev-revision": () => productionActions.goToPreviousRevision(),
     "prod-next-revision": () => productionActions.startNextRevision(),
     "prod-lock-pages": () => productionActions.openLockPagesDialog(),
-    "prod-unlock-a-pages": () => productionActions.unlockAPages(),
-    "prod-unlock-all-pages": () => productionActions.unlockAllPages(),
-    "prod-locking-tools": () => productionActions.openLockPagesDialog(),
+    "prod-revision-packet": () => featurePanels.productionUI.revisions(),
+    "prod-unlock-all-pages": () => featurePanels.productionUI.unlock(),
     "prod-tags-mode": () => productionActions.toggleTagsMode(),
     "prod-tag-all": () => writingTools.tagAllCharacters(),
     /* help */
@@ -1642,53 +1622,11 @@ window.AzkriptRenderer.ribbonActions = function ({
         .trim() || "screenplay";
     return `${base}.${extension}`;
   }
-  /* Legacy action name compatibility for the command palette & old markup. */
-  function handleRibbonAction(action) {
-    const legacy = {
-      "midnight-mode": () => workspaceLayout.applyTheme(workspaceLayout.resolveTheme(preferences.theme) === "midnight" ? "light" : "midnight"),
-      "toggle-alts": () => workspaceLayout.toggleAltBadges(),
-      "toggle-invisibles": () => workspaceLayout.toggleInvisibles(),
-      "track-changes": () => editorActions.toggleTrackChanges(),
-      "omit-scene": () => productionActions.omitCurrentScene(),
-      "toggle-scene-nums": () => {
-        documentSession.doc.settings.sceneNumbers = !documentSession.doc.settings.sceneNumbers;
-        fileActions.markDirty();
-        workspaceLayout.renderAll();
-      },
-      "sprint-timer": () => writingTools.toggleSprintWidget(),
-      "start-center": () => desktopActions.showStartCenter(),
-      "save-as": () => fileActions.saveDocument({ saveAs: true }),
-      "export-txt": () => writingTools.exportFountainOrText("txt"),
-      "print": () => pageActions.printDocument(),
-      "spellcheck": () => editorActions.openSpellcheckDialog(),
-      "names-db": () => writingTools.openNamesDatabaseDialog(),
-      "assign-voices": () => speechActions.openAssignVoicesDialog(),
-      "highlight-chars": () => writingTools.openHighlightCharactersDialog(),
-      "rename-char": () => writingTools.openRenameCharacterDialog(),
-      "reformat-tool": () => writingTools.openReformatDialog(),
-      "script-compare": () => writingTools.openScriptCompareDialog(),
-      "writing-stats": () => writingTools.openWritingStatsDialog(),
-      "revision-toggle": () => productionActions.toggleRevisionMode(),
-      "revision-next": () => productionActions.startNextRevision(),
-      "lock-pages": () => productionActions.openLockPagesDialog(),
-      "tags-mode": () => productionActions.toggleTagsMode(),
-      "tag-all-chars": () => writingTools.tagAllCharacters(),
-      "bookmarks": () => writingTools.openBookmarksDialog(false),
-      "insert-bookmark": () => writingTools.openBookmarksDialog(true),
-      "goto": () => writingTools.openGoToDialog(),
-    };
-    if (legacy[action]) {
-      legacy[action]();
-      return;
-    }
-    runRibbonCommand(action);
-  }
   return {
     clearDocumentSelection,
     RIBBON_MODEL,
     RIBBON_TAB_DEFS,
     bindRibbonEvents,
-    handleRibbonAction,
     restoreRibbonSelection,
     ribbonFileName,
     ribbonToast,

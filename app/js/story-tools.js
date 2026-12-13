@@ -52,20 +52,16 @@
       beatId: text(value.beatId, 200), start, end, goal: text(value.goal, 500) }));
   }
   function sceneRows(doc, options) {
-    const pages = P.layout(doc, options), refs = new Map();
-    for (const page of pages.pages.filter(p => p.kind === 'script')) for (const b of P.pageParagraphs(page)) {
-      const key = id(b.paragraph); if (!refs.has(key)) refs.set(key, []);
-      if (!refs.get(key).includes(String(page.label ?? page.number))) refs.get(key).push(String(page.label ?? page.number));
-    }
+    const layout = P.layout(doc, options), refs = P.pageReferences(layout), story = data(doc);
     const wpm = number(doc.production?.read?.wordsPerMinute, 60, 300, 150);
-    return M.getScenes(doc).map(s => {
-      const paragraphs = doc.paragraphs.slice(s.startIndex, s.endIndex), words = paragraphs.reduce((sum, p) => sum + M.wordCount(M.paragraphText(p)), 0);
+    return layout.scenes.map(s => {
+      const paragraphs = doc.paragraphs.slice(s.startIndex, s.endIndex), words = s.wordCount;
       const dialogue = paragraphs.filter(p => p.type === 'Dialogue').reduce((sum, p) => sum + M.wordCount(M.paragraphText(p)), 0);
-      const pageLabels = [...new Set(paragraphs.flatMap(p => refs.get(id(p)) || []))];
+      const pageLabels = [...new Set(paragraphs.flatMap(p => refs.get(p.id) || []))];
       return { ...s, key: id(s), pages: pageLabels.join(', '), words, dialogueDensity: words ? dialogue / words : 0,
         seconds: Math.round(words / wpm * 60), characters: [...new Set(paragraphs.filter(p => p.type === 'Character').map(p => M.paragraphText(p).trim()))],
         props: [...new Set(paragraphs.flatMap(p => (p.tags || []).filter(t => t.category === 'props').map(t => t.label)))],
-        intensity: sceneIntensity(doc, id(s)) };
+        intensity: sceneIntensity(story, id(s)) };
     });
   }
   function fact(doc, value) {
@@ -169,8 +165,8 @@
     scene(doc, value.sceneId);
     return change(doc, s => replace(s.pacing, { id: id(value.sceneId), sceneId: id(value.sceneId), intensity: number(value.intensity, 0, 10, 0) }));
   }
-  function sceneIntensity(doc, sceneId) {
-    const s=data(doc), explicit=s.pacing.find(p=>p.sceneId===sceneId);
+  function sceneIntensity(s, sceneId) {
+    const explicit=s.pacing.find(p=>p.sceneId===sceneId);
     if(explicit)return explicit.intensity;
     const beatIds=new Set(s.timeline.filter(t=>t.sceneId===sceneId).map(t=>t.beatId)), values=s.pacing.filter(p=>p.beatId&&beatIds.has(p.beatId)).map(p=>p.intensity);
     return values.length ? Math.round(values.reduce((a,b)=>a+b,0)/values.length*10)/10 : null;
@@ -226,12 +222,29 @@
     return change(doc, s => replace(s.nodes, { id: value.id || M.uid('node'), ...e, kind: value.kind,
       title: text(value.title,200), date: text(value.date,10), baseline: sceneSignature(doc, value.sceneId) }));
   }
-  function sceneSignature(doc, sceneId) { const s = scene(doc,sceneId); return JSON.stringify(doc.paragraphs.slice(s.startIndex,s.endIndex).map(p => ({type:p.type,text:M.paragraphText(p),revision:p.revision,omit:p.scene?.omit}))); }
+  function sceneSignature(doc, sceneId) { return signature(doc, scene(doc, sceneId)); }
+  function signature(doc, s) {
+    return JSON.stringify(doc.paragraphs.slice(s.startIndex,s.endIndex).map(p => ({
+      type:p.type, text:M.paragraphText(p), revision:p.revision, omit:p.scene?.omit,
+    })));
+  }
   function graph(doc) {
-    const s = data(doc), scenes = M.getScenes(doc), ids = new Set(scenes.map(sc => id(sc)));
+    const s = data(doc), scenes = M.getScenes(doc);
+    const byId = new Map(scenes.map(sc => [id(sc), sc])), signatures = new Map();
+    function current(sceneId) {
+      if (!signatures.has(sceneId)) signatures.set(sceneId, signature(doc, byId.get(sceneId)));
+      return signatures.get(sceneId);
+    }
+    // Baselines contain the full scene at the time of the last review.
+    // Only the result of that comparison belongs in the graph export.
+    function item({id, title, sceneId, evidence, baseline}, kind, fields) {
+      const missing = !byId.has(sceneId);
+      const changed = !missing && (kind !== 'shot' || !!baseline) && baseline !== current(sceneId);
+      return {id, title, sceneId, evidence, kind, ...fields, missing, changed};
+    }
     const nodes = [...scenes.map(sc => ({id:id(sc),kind:'scene',title:sc.heading,sceneId:id(sc),missing:false,changed:false})),
-      ...s.shots.map(sh => ({...sh,kind:'shot',missing:!ids.has(sh.sceneId),changed:ids.has(sh.sceneId)&&!!sh.baseline&&sh.baseline!==sceneSignature(doc,sh.sceneId)})),
-      ...s.nodes.map(n => ({...n,missing:!ids.has(n.sceneId),changed:ids.has(n.sceneId) && n.baseline !== sceneSignature(doc,n.sceneId)}))];
+      ...s.shots.map(sh => item(sh, 'shot', {lane:sh.lane, assetId:sh.assetId, seconds:sh.seconds, order:sh.order})),
+      ...s.nodes.map(n => item(n, n.kind, {date:n.date}))];
     const keys = new Set(nodes.map(n => n.id));
     const edges = [...nodes.filter(n => n.kind !== 'scene').map(n => ({from:n.sceneId,to:n.id,automatic:true})), ...s.links];
     return { nodes, edges:edges.map(e => ({...e,missing:!keys.has(e.from)||!keys.has(e.to)})) };

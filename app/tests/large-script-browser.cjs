@@ -10,6 +10,7 @@ const root = path.resolve(__dirname, '../..');
 const { chromium } = require(path.join(root, 'node_modules/playwright-core'));
 (async () => {
   const doc = M.blankDocument(); doc.title = 'Long-script benchmark'; doc.titlePage.enabled = false;
+  doc.headerFooter.startingPage = 12;
   doc.paragraphs = Array.from({ length: 2400 }, (_, index) => M.makeParagraph(index % 100 === 0 ? 'Scene Heading' : 'Action',
     index % 100 === 0 ? `INT. TEST LOCATION ${index / 100 + 1} - DAY` : `Block ${index}: ${'screenplay '.repeat(20)}`));
   const expected = pagination.layout(doc).scriptPageCount;
@@ -55,12 +56,17 @@ const { chromium } = require(path.join(root, 'node_modules/playwright-core'));
       hydrated: document.querySelectorAll('#pagePreview .pub-para').length }));
     assert.ok(beforeJump.holders >= 150 && beforeJump.holders <= 300);
     assert.ok(beforeJump.hydrated > 0 && beforeJump.hydrated < 700, JSON.stringify(beforeJump));
+    const lastLabel = String(beforeJump.holders + 11);
+    const lastCard = page.locator('#pagePreview > .page-card').last();
+    assert.equal(await lastCard.getAttribute('aria-label'), 'Page ' + lastLabel + ' preview');
     await page.locator('#pagePreview > .page-card').last().scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.querySelector('#pagePreview > .page-card:last-child')?.textContent.includes('Block 2399:'));
     const afterJump = await page.evaluate(() => ({ holders: document.querySelectorAll('#pagePreview > .page-card').length,
       hydrated: document.querySelectorAll('#pagePreview .pub-para').length,
       lastText: document.querySelector('#pagePreview > .page-card:last-child').textContent.includes('Block 2399:') }));
     assert.equal(afterJump.holders, beforeJump.holders); assert.equal(afterJump.lastText, true);
+    assert.equal(await lastCard.getAttribute('aria-label'), 'Page ' + lastLabel + ' preview');
+    assert.equal(await lastCard.locator('.page-card__folio').innerText(), lastLabel + '.');
     assert.ok(afterJump.hydrated > 0 && afterJump.hydrated < 700, JSON.stringify(afterJump));
     assert.deepEqual(errors, []);
     const report = { paragraphs: doc.paragraphs.length, approximatePages: expected, bootMilliseconds,

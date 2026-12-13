@@ -9,14 +9,37 @@
     after = model.normalizeDocument(after);
     const old = before.paragraphs || [], next = after.paragraphs || [];
     const key = p => model.toUuid(p.id);
-    const previous = new Map(old.map((p, index) => [key(p), { p, index }]));
-    const current = new Map(next.map((p, index) => [key(p), { p, index }]));
+    const previous = new Map(old.map(p => [key(p), p]));
+    const current = new Map(next.map(p => [key(p), p]));
+    const stable = stableParagraphOrder(previous.keys(), current.keys());
+    const rows = [];
+    const counts = { added: 0, removed: 0, changed: 0, moved: 0 };
+    const push = row => { counts[row.kind]++; if (rows.length < limit) rows.push(row); };
+    for (const [id, entry] of current) {
+      const prior = previous.get(id);
+      const text = model.paragraphText(entry);
+      if (!prior) push({ id, kind: "added", type: entry.type, before: "", after: text });
+      else if (prior.html !== entry.html || prior.type !== entry.type ||
+        ["scene", "note", "tags", "alignment", "spacing", "spaceBefore", "leading", "pageBreakBefore", "revision", "dualGroup", "dualSide"]
+          .some(field => JSON.stringify(prior[field]) !== JSON.stringify(entry[field]))) {
+        push({ id, kind: "changed", type: entry.type, before: model.paragraphText(prior), after: text });
+      } else if (!stable.has(id)) push({ id, kind: "moved", type: entry.type, before: text, after: text });
+    }
+    for (const [id, entry] of previous) if (!current.has(id)) {
+      push({ id, kind: "removed", type: entry.type, before: model.paragraphText(entry), after: "" });
+    }
+    const metadataChanged = ["title", "author", "titlePage", "elements", "headerFooter", "revision", "page", "settings", "cast", "beats", "lockedPages", "watermark", "characterHighlights", "nativeMetadata", "workspaceNotes", "production", "story"]
+      .filter(field => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+    return { counts, rows, metadataChanged, truncated: Object.values(counts).reduce((a, b) => a + b, 0) > rows.length };
+  }
+  function stableParagraphOrder(before, after) {
     // A deletion shifts later indexes without moving every later paragraph.
     // Stable relative order is the longest increasing sequence of old indexes.
-    const common = [...current.keys()].filter(id => previous.has(id));
+    const previous = new Map(Array.from(before, (id, index) => [id, index]));
+    const common = [...after].filter(id => previous.has(id));
     const tails = [], tailPositions = [], predecessors = [];
     common.forEach((id, position) => {
-      const value = previous.get(id).index;
+      const value = previous.get(id);
       let low = 0, high = tails.length;
       while (low < high) { const middle = (low + high) >> 1; if (tails[middle] < value) low = middle + 1; else high = middle; }
       predecessors[position] = low ? tailPositions[low - 1] : -1;
@@ -24,27 +47,7 @@
     });
     const stable = new Set();
     for (let position = tailPositions[tails.length - 1]; position !== undefined && position >= 0; position = predecessors[position]) stable.add(common[position]);
-    const rows = [];
-    const counts = { added: 0, removed: 0, changed: 0, moved: 0 };
-    const push = row => { counts[row.kind]++; if (rows.length < limit) rows.push(row); };
-    for (const [id, entry] of current) {
-      const prior = previous.get(id);
-      const text = model.paragraphText(entry.p);
-      if (!prior) push({ id, kind: "added", type: entry.p.type, before: "", after: text });
-      else if (prior.p.html !== entry.p.html || prior.p.type !== entry.p.type ||
-        JSON.stringify(prior.p.scene) !== JSON.stringify(entry.p.scene) ||
-        JSON.stringify(prior.p.note) !== JSON.stringify(entry.p.note) ||
-        ["tags", "alignment", "spacing", "spaceBefore", "leading", "pageBreakBefore", "revision", "dualGroup", "dualSide"]
-          .some(field => JSON.stringify(prior.p[field]) !== JSON.stringify(entry.p[field]))) {
-        push({ id, kind: "changed", type: entry.p.type, before: model.paragraphText(prior.p), after: text });
-      } else if (!stable.has(id)) push({ id, kind: "moved", type: entry.p.type, before: text, after: text });
-    }
-    for (const [id, entry] of previous) if (!current.has(id)) {
-      push({ id, kind: "removed", type: entry.p.type, before: model.paragraphText(entry.p), after: "" });
-    }
-    const metadataChanged = ["title", "author", "titlePage", "elements", "headerFooter", "revision", "page", "settings", "cast", "beats", "lockedPages", "watermark", "characterHighlights", "nativeMetadata", "workspaceNotes", "production", "story"]
-      .filter(field => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
-    return { counts, rows, metadataChanged, truncated: Object.values(counts).reduce((a, b) => a + b, 0) > rows.length };
+    return stable;
   }
   function backupKey(doc) { return String(doc.documentId || doc.id || model.toUuid(doc.title || "untitled")); }
   class BrowserBackups {
@@ -112,5 +115,5 @@
       });
     }
   }
-  return { compareDocuments, BrowserBackups, backupKey };
+  return { compareDocuments, stableParagraphOrder, BrowserBackups, backupKey };
 });

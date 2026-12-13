@@ -35,21 +35,21 @@
     const next=clone(doc),snapshot=clone(doc);snapshot.sourceFDX=null;snapshot.story={};snapshot.production={lock:next.production.lock,sceneNumbers:next.production.sceneNumbers};
     next.production.revisionBaseline={document:snapshot,createdAt:new Date().toISOString()};return next;
   }
-  function revisionScenes(doc, layout) {
-    const pages = new Map();
-    for (const page of layout.pages.filter(p => p.kind === 'script')) {
-      for (const block of P.pageParagraphs(page)) {
-        const id = key(block.paragraph);
-        if (!pages.has(id)) pages.set(id, []);
-        pages.get(id).push(label(page));
-      }
+  function paragraphScenes(doc, scenes) {
+    const byId = new Map();
+    for (const scene of scenes) {
+      for (let i = scene.startIndex; i < scene.endIndex; i++) byId.set(doc.paragraphs[i].id, scene);
     }
-    return new Map(M.getScenes(doc).map(scene => {
+    return byId;
+  }
+  function revisionScenes(doc, layout) {
+    const pages = P.pageReferences(layout);
+    return new Map(layout.scenes.map(scene => {
       const rows = doc.paragraphs.slice(scene.startIndex, scene.endIndex);
       const tags = rows.map(p => (p.tags || []).map(tag => tag.category + ' · ' + tag.label).sort());
       return [key(scene), {
         info: { number:scene.number, heading:scene.heading, omitted:!!scene.omit,
-          pages:[...new Set(rows.flatMap(p => pages.get(key(p)) || []))], tags:[...new Set(tags.flat())] },
+          pages:[...new Set(rows.flatMap(p => pages.get(p.id) || []))], tags:[...new Set(tags.flat())] },
         script: JSON.stringify(rows.map(p => [p.type, text(p)])),
         breakdown: JSON.stringify(rows.flatMap((p, i) => tags[i].map(tag => [key(p), tag]))),
       }];
@@ -74,20 +74,30 @@
     return result;
   }
   function revisions(doc,options){
-    const baseline=doc.production?.revisionBaseline?.document||doc.production?.baseline;if(!baseline)throw new Error('Issue a locked baseline before creating revision packets.');
+    const baseline = doc.production.revisionBaseline?.document || doc.production.baseline;
+    if (!doc.production.lock || !baseline) throw new Error('Issue a locked baseline before creating revision packets.');
     const issued={...baseline,production:{lock:doc.production.lock,sceneNumbers:baseline.production?.sceneNumbers}};
     const before=P.layout(issued,options),after=P.layout(doc,options),old=new Map(before.pages.filter(p=>p.kind==='script').map(p=>[label(p),p]));
     // Compare visible payloads, excluding bookkeeping fields and timestamps.
     const signature=(p,d)=>JSON.stringify(stable({omitted:!!p.omitted,title:d.title,headerFooter:d.headerFooter,settings:d.settings,watermark:d.watermark,revision:d.revision,elements:elementSignatures(d),parts:P.pageParagraphs(p).map(b=>({id:key(b.paragraph),type:b.type,content:content(b.html??b.paragraph.html),revision:b.paragraph.revision,number:b.sceneNumber,font:b.font,geometry:b.geometry,lineCount:b.lineCount,before:b.before,alignment:b.paragraph.alignment,spacing:b.paragraph.spacing}))}));
     const changed=after.pages.filter(p=>p.kind==='script'&&(!old.has(label(p))||signature(p,doc)!==signature(old.get(label(p)),issued)));
-    const missing=[...old.keys()].filter(k=>!after.pages.some(p=>p.kind==='script'&&label(p)===k));
+    const currentLabels = new Set(after.pages.filter(p => p.kind === 'script').map(label));
+    const missing = [...old.keys()].filter(k => !currentLabels.has(k));
     const comparable=d=>{const scenes=new Map(M.getScenes(d).map(s=>[key(s.id),s]));return new Map(d.paragraphs.map(p=>{const value=paragraphSignature(p),s=scenes.get(key(p));if(s)value.scene={...value.scene,color:s.color,number:s.number};return [key(p),JSON.stringify(stable(value))];}));};
     const previous=comparable(baseline),current=comparable(doc);
-    const counts={added:0,removed:0,changed:0,moved:0};for(const[id,value]of current)if(!previous.has(id))counts.added++;else if(value!==previous.get(id))counts.changed++;for(const id of previous.keys())if(!current.has(id))counts.removed++;
+    const stableIds = W.stableParagraphOrder(previous.keys(), current.keys());
+    const counts = {added:0, removed:0, changed:0, moved:0};
+    for (const [id, value] of current) {
+      if (!previous.has(id)) counts.added++;
+      else if (value !== previous.get(id)) counts.changed++;
+      else if (!stableIds.has(id)) counts.moved++;
+    }
+    for (const id of previous.keys()) if (!current.has(id)) counts.removed++;
     const notices=missing.map(k=>({...old.get(k),blocks:[],lineCount:0,label:k,omitted:true,withdrawn:true}));
     const order=s=>{const[,base,suffix]=s.match(/^(\d+)([A-Z]*)$/)||[];let n=0;for(const c of suffix||'')n=n*26+c.charCodeAt(0)-64;return [Number(base)||0,n];};
     const packet=[...changed,...notices].sort((a,b)=>{const x=order(label(a)),y=order(label(b));return x[0]-y[0]||x[1]-y[1];});
-    const rows=packet.map(p=>({page:label(p),omitted:!!p.omitted,scenes:[...new Set(P.pageParagraphs(p).map(b=>M.getSceneForParagraph(doc,b.paragraph.id)?.number).filter(Boolean))]}));
+    const byParagraph = paragraphScenes(doc, after.scenes);
+    const rows=packet.map(p=>({page:label(p),omitted:!!p.omitted,scenes:[...new Set(P.pageParagraphs(p).map(b=>byParagraph.get(b.paragraph.id)?.number).filter(Boolean))]}));
     return {pages:packet,rows,sceneChanges:sceneChanges(issued,before,doc,after),removedPages:missing,counts,summary:`Revision packet: ${doc.title}\nIssued: ${doc.production.revisionBaseline?.createdAt||doc.production.issuedAt}\nChanged pages: ${rows.map(r=>r.page+(r.omitted?' (OMITTED)':'')).join(', ')||'none'}\nWithdrawn insertion pages: ${missing.join(', ')||'none'}\n${rows.map(r=>`Page ${r.page}: scenes ${r.scenes.join(', ')||'none'}`).join('\n')}\nParagraph changes: ${JSON.stringify(counts)}`};
   }
   const categories=['cast','props','costumes','locations','vehicles','effects'];
@@ -99,25 +109,33 @@
   }
   function breakdown(doc,options){
     const layout=P.layout(doc,options),rows=[];
+    const scenes = paragraphScenes(doc, layout.scenes), pages = P.pageReferences(layout);
     for(const p of doc.paragraphs) for(const tag of p.tags||[]){
-      const scene=M.getSceneForParagraph(doc,p.id);if(scene?.omit)continue;
-      rows.push({category:tag.category,label:tag.label||String(tag),scene:scene?.number||'',heading:scene?.heading||'',pages:layout.pages.filter(page=>P.pageParagraphs(page).some(b=>key(b.paragraph)===key(p))).map(label).join(', '),paragraphId:key(p)});
+      const scene=scenes.get(p.id);if(scene?.omit)continue;
+      rows.push({category:tag.category,label:tag.label||String(tag),scene:scene?.number||'',heading:scene?.heading||'',pages:(pages.get(p.id)||[]).join(', '),paragraphId:key(p)});
     }return rows;
   }
   function csv(rows){if(!rows.length)return '';const columns=Object.keys(rows[0]);const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';return '\uFEFF'+[columns,...rows.map(r=>columns.map(c=>r[c]))].map(r=>r.map(cell).join(',')).join('\r\n');}
+  function withFrontMatter(doc, scenes) {
+    const endIndex = scenes[0]?.startIndex ?? doc.paragraphs.length;
+    return endIndex ? [{number:'Front matter', heading:'Unscened paragraphs', startIndex:0, endIndex}, ...scenes] : scenes;
+  }
   function handoff(doc,kind,filter='',options){
     const wanted=filter.trim().toUpperCase(),layout=P.layout(doc,options),lines=[`${doc.title} — ${kind}`],ids=new Set();
-    const pageFor=p=>layout.pages.filter(pg=>P.pageParagraphs(pg).some(b=>key(b.paragraph)===key(p))).map(label).join(',');
-    for(const scene of M.getScenes(doc)){
+    const pages = P.pageReferences(layout);
+    const pageFor = p => pages.get(p.id) || [];
+    for(const scene of withFrontMatter(doc, layout.scenes)){
       if(scene.omit)continue;const ps=doc.paragraphs.slice(scene.startIndex,scene.endIndex);
-      const has=ps.some(p=>p.type==='Character'&&text(p).replace(/\s*\([^)]*\)\s*$/,'').trim().toUpperCase()===wanted);
-      if(kind==='character sides'&&!has)continue;
-      if(kind==='location scenes'&&!scene.location.toUpperCase().includes(wanted))continue;
-      lines.push(`\nSCENE ${scene.number} · ${scene.heading} · pages ${pageFor(ps[0])}`);
-      let speaker='';
-      for(const p of ps){if(p.type==='Character')speaker=text(p);
-        const include=kind!=='dialogue only'&&kind!=='shots'||(kind==='dialogue only'&&['Character','Dialogue','Parenthetical'].includes(p.type))||(kind==='shots'&&p.type==='Shot');
-        if(include){ids.add(key(p));lines.push(`${p.type==='Shot'?'SHOT: ':''}${text(p)}${kind==='shots'?` [page ${pageFor(p)}]`:''}`);}
+      if(kind==='character sides'&&!ps.some(p=>p.type==='Character'&&text(p).replace(/\s*\([^)]*\)\s*$/,'').trim().toUpperCase()===wanted))continue;
+      if(kind==='location scenes'&&!scene.location?.toUpperCase().includes(wanted))continue;
+      const selected = kind === 'shots' ? ps.filter(p => p.type === 'Shot')
+        : kind === 'dialogue only' ? ps.filter(p => ['Character','Dialogue','Parenthetical'].includes(p.type)) : ps;
+      if (!selected.length) continue;
+      const heading = scene.id ? `SCENE ${scene.number} · ${scene.heading}` : scene.heading;
+      lines.push(`\n${heading} · pages ${[...new Set(ps.flatMap(pageFor))].join(', ')}`);
+      for(const p of selected){
+        ids.add(key(p));
+        lines.push(`${p.type==='Shot'?'SHOT: ':''}${text(p)}${kind==='shots'?` [page ${pageFor(p).join(', ')}]`:''}`);
       }
     }return {text:lines.join('\n'),paragraphIds:[...ids]};
   }
@@ -125,7 +143,8 @@
     const issues=[],add=(code,message,page,severity='error')=>issues.push({code,message,page,severity});
     const g=doc.page;if(![g.width,g.height,g.top,g.bottom,g.left,g.right].every(v=>Number.isFinite(Number(v)))||g.width<=g.left+g.right||g.height<=g.top+g.bottom||g.width<3||g.height<3)add('page-size','Page size and margins do not leave a printable area.');
     const omitted=new Set();
-    for(const scene of M.getScenes(doc))if(scene.omit){for(let i=scene.startIndex;i<scene.endIndex;i++)omitted.add(i);}
+    issues.push(...M.sceneNumberIssues(layout.scenes));
+    for(const scene of layout.scenes)if(scene.omit){for(let i=scene.startIndex;i<scene.endIndex;i++)omitted.add(i);}
     const visible=new Map();
     for(const page of layout.pages)for(const block of P.pageParagraphs(page)){
       const id=block.paragraph.id;
@@ -260,11 +279,12 @@
       if(p.type==='Parenthetical')return /^\(.*\)$/.test(text(p))?safe:`(${safe})`;
       if(p.type==='Transition')return '>'+safe;
       if(p.type==='Lyrics')return '~'+safe;
-      if(p.type==='Dialogue')return safe || '  ';
-      if(p.type==='Action' && p.alignment==='center')return `>${safe}<`;
+      if(p.type==='Dialogue')return safe.replace(/^(?=[#=@!>~]|\.[^\s.])/gm, '\\') || '  ';
+      if(p.type==='Action' && p.alignment==='center')return safe.split('\n').map(line => `>${line}<`).join('\n');
       return '!'+safe.replace(/\n/g,'\n!');
     });
-    return `Title: ${doc.title.replace(/\n/g,' ')}\nAuthor: ${doc.author.replace(/\n/g,' ')}\n\n` + rendered.map((line, index) => {
+    const credit = value => value.includes('\n') ? '\n    ' + value.replace(/\n/g,'\n    ') : ' ' + value;
+    return `Title:${credit(doc.title)}\nAuthor:${credit(doc.author)}\n\n` + rendered.map((line, index) => {
       const paragraph = doc.paragraphs[index];
       const previous = doc.paragraphs[index - 1];
       const continuesSpeech = ['Dialogue', 'Parenthetical'].includes(paragraph.type) &&
@@ -314,7 +334,15 @@
       for(const line of lines){if(!line)continue;const at=line.indexOf('\t');if(at<1)throw new Error('Invalid structured paragraph.');const value=JSON.parse(line.slice(at+1));if(typeof value!=='string')throw new Error('Paragraph text must be a string.');add(line.slice(0,at),value);}
     }else{
       let dialogue=false,previousCue=null;const lines=stripFountainBoneyard(source,warnings).replace(/\r\n?/g,'\n').split('\n');let i=0;
-      while(i<lines.length&&/^(Title|Author|Credit|Source|Draft date|Contact):/i.test(lines[i])){const at=lines[i].indexOf(':');const field=lines[i].slice(0,at).toLowerCase();if(field==='title'||field==='author')doc[field]=lines[i].slice(at+1).trim();i++;}
+      while(i<lines.length && /^(Title|Author|Credit|Source|Draft date|Contact):/i.test(lines[i])){
+        const line = lines[i++], at = line.indexOf(':'), field = line.slice(0,at).toLowerCase();
+        const value = line.slice(at+1).trim(), parts = value ? [value] : [];
+        if (!value) {
+          while (i < lines.length && /^(?: {3,}|\t)/.test(lines[i])) parts.push(lines[i++].trim());
+        }
+        if (field === 'title' || field === 'author') doc[field] = parts.join('\n');
+        else warnings.push('Title page field omitted: ' + line.slice(0,at));
+      }
       for(;i<lines.length;i++){
         let s=lines[i].trim();
         if(!s){
@@ -344,12 +372,15 @@
         else if(s[0]==='>' || (separated && /^[A-Z0-9 ]+ TO:$/.test(lines[i]))){type='Transition';if(s[0]==='>')s=s.slice(1).trim();dialogue=false;}
         else if(s[0]==='~'){type='Lyrics';s=s.slice(1);dialogue=false;}
         else if(s[0]==='@'||(/^[A-Z][A-Z0-9 .'’\-]{0,60}(?:\s*\([^)]*\))?(?:\s*\^)?$/.test(s)&&lines[i+1]?.trim()&&startsBlock)){type='Character';if(s[0]==='@')s=s.slice(1);dialogue=true;}
-        else if(dialogue)type='Dialogue';
+        else if(dialogue){
+          type='Dialogue';
+          s=s.replace(/^\\(?=[#=@!>~]|\.[^\s.])/, '');
+        }
         else {type='Action';s=lines[i];}
-        if(type==='Action' && !centered){
+        if(type==='Action'){
           s=s.replace(/\t/g,'    ');
           const last=doc.paragraphs.at(-1);
-          if(!startsBlock && last?.type==='Action' && last.alignment!=='center'){
+          if(!startsBlock && last?.type==='Action' && (last.alignment==='center') === centered){
             last.html+='<br>'+fountainHtml(s);
             continue;
           }
@@ -384,7 +415,7 @@
     const overrides=Object.keys(settings.pronunciations||{}).filter(Boolean).sort((a,b)=>b.length-a.length);
     const pattern=overrides.length ? new RegExp(overrides.map(a=>a.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g') : null;
     const spoken=s=>pattern ? s.replace(pattern,match=>settings.pronunciations[match]) : s;
-    const allScenes=M.getScenes(doc);if(!allScenes.length||allScenes[0].startIndex>0)allScenes.unshift({number:'Front matter',heading:'Unscened paragraphs',startIndex:0,endIndex:allScenes[0]?.startIndex??doc.paragraphs.length});
+    const allScenes=withFrontMatter(doc, M.getScenes(doc));
     for(const scene of allScenes){if(scene.omit)continue;let speaker='Narrator',seconds=0;
       for(const p of doc.paragraphs.slice(scene.startIndex,scene.endIndex)){if(p.type==='Character'){speaker=text(p).replace(/\s*\([^)]*\)\s*$/,'').trim().toUpperCase();continue;}if(!['Dialogue','Action','Scene Heading','Parenthetical'].includes(p.type))continue;
         const who=p.type==='Dialogue'||p.type==='Parenthetical'?speaker:'Narrator',value=spoken(text(p));
@@ -413,7 +444,16 @@
     return {doc:next,packet:{kind:'azkript-review',version:1,token,role,draft,fingerprint:invitation.copyFingerprint}};
   }
   function validatePacket(packet){if(packet?.kind!=='azkript-review'||packet.version!==1||!['reader','commenter','approver'].includes(packet.role)||typeof packet.token!=='string'||!packet.draft?.paragraphs||fingerprint(M.normalizeDocument(packet.draft))!==packet.fingerprint)throw new Error('Invalid or modified review packet.');}
-  function respond(packet,response){validatePacket(packet);if(!response.author?.trim())throw new Error('Enter your reviewer name.');if(packet.role==='reader'&&(response.body?.trim()||response.approve))throw new Error('Read-only review cannot comment or approve.');if(response.approve&&packet.role!=='approver')throw new Error('This invitation cannot approve drafts.');return {kind:'azkript-response',version:1,token:packet.token,copyFingerprint:packet.fingerprint,author:response.author.trim(),body:String(response.body||'').trim(),paragraphId:response.paragraphId?key(response.paragraphId):'',approve:!!response.approve};}
+  function respond(packet,response){
+    validatePacket(packet);
+    if(!response.author?.trim())throw new Error('Enter your reviewer name.');
+    const body = String(response.body || '').trim();
+    if(packet.role==='reader'&&(body||response.approve))throw new Error('Read-only review cannot comment or approve.');
+    if(response.approve&&packet.role!=='approver')throw new Error('This invitation cannot approve drafts.');
+    if(response.approve && body)throw new Error('Send a comment or approve the draft. Open comments must be resolved before approval.');
+    return {kind:'azkript-response',version:1,token:packet.token,copyFingerprint:packet.fingerprint,
+      author:response.author.trim(),body,paragraphId:response.paragraphId?key(response.paragraphId):'',approve:!!response.approve};
+  }
   function applyResponse(doc,response){
     if(response?.kind!=='azkript-response'||response.version!==1)throw new Error('Invalid review response.');
     const invite=doc.production?.review?.invitations?.find(i=>i.token===response.token);

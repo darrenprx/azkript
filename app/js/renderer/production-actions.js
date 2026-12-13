@@ -260,29 +260,6 @@ window.AzkriptRenderer.productionActions = function ({
     workspaceLayout.renderAll();
     ribbonActions.ribbonToast(`Rev ${previous.id} · ${previous.name}`, "Revision color is now used for new marks.", "info", 2400);
   }
-  function lockAllPages() {
-    const next = FDProduction.lock(documentSession.doc, pageActions.layoutOptions());
-    const lockedPages = (next.lockedPages = next.lockedPages || {});
-    lockedPages.enabled = true;
-    lockedPages.lockedAt = new Date().toISOString();
-    lockedPages.lockedPageCount = pageActions.pageCount();
-    fileActions.applyDocumentEdit(next);
-    ribbonActions.ribbonToast("Pages locked", `Production page lock recorded at ${pageActions.pageCount()} pages.`, "success", 2600);
-  }
-  function unlockAPages() { return featurePanels.productionUI?.locking(); }
-  function unlockAllPages() {
-    documentSession.history.finishBurst();
-    delete documentSession.doc.production.lock;
-    const lockedPages = (documentSession.doc.lockedPages = documentSession.doc.lockedPages || {});
-    lockedPages.enabled = false;
-    lockedPages.lockedAt = null;
-    lockedPages.lockedPageCount = 0;
-    lockedPages.aPages = [];
-    fileActions.markDirty();
-    documentSession.history.record();
-    workspaceLayout.renderAll();
-    ribbonActions.ribbonToast("Pages unlocked", "Dynamic pagination restored.", "success", 2400);
-  }
   function toggleTagsMode() {
     editorState.tagsMode = !editorState.tagsMode;
     document.body.classList.toggle("tags-mode", Boolean(editorState.tagsMode));
@@ -294,7 +271,6 @@ window.AzkriptRenderer.productionActions = function ({
     ribbonActions.syncRibbon();
     ribbonActions.ribbonToast("Tags mode", editorState.tagsMode ? "Production tags are highlighted in the navigator." : "Tags mode off.", "info", 2200);
   }
-  function openLockedPageNumberDialog() { return featurePanels.productionUI?.locking(); }
   function validateDocumentAction() {
     fileActions.persistWorkspace();
     const issues = validateDocument(documentSession.doc);
@@ -591,11 +567,9 @@ window.AzkriptRenderer.productionActions = function ({
   return {
     editSceneNumberDialog,
     goToPreviousRevision,
-    lockAllPages,
     omitCurrentScene,
     openHeaderFooterDialog,
     openLockPagesDialog,
-    openLockedPageNumberDialog,
     openMoresDialog,
     openRevisionManager,
     openSceneDetails,
@@ -606,8 +580,6 @@ window.AzkriptRenderer.productionActions = function ({
     startNextRevision,
     toggleRevisionMode,
     toggleTagsMode,
-    unlockAPages,
-    unlockAllPages,
     validateDocumentAction
   };
 };

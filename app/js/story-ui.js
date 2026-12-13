@@ -35,7 +35,7 @@ window.FDStoryUI = function (host) {
     ['rehearsal','Rehearsal and recordings',rehearsal], ['graph','Production graph',graph] ];
   function show(title, body, extra = []) {
     dispose();
-    openDialog({ title, eyebrow:'Story studio · 1.2.0', wide:true, body:`<div id="storyRoot" class="story-studio">${body}</div>`,
+    openDialog({ title, eyebrow:'Story studio', wide:true, body:`<div id="storyRoot" class="story-studio">${body}</div>`,
       actions:[{label:'Story studio',keepOpen:true,onClick:hub}, ...extra.map(a => ({keepOpen:true,...a,onClick:safe(a.onClick)})), {label:'Close'}] });
     const root = $('#storyRoot'), cleanup = [];
     const observer = new MutationObserver(() => {
@@ -138,10 +138,7 @@ window.FDStoryUI = function (host) {
       <p>Beat goals: ${draft.doc.beats.map(b=>`${E(b.title)} (p. ${E(b.goalPage||'—')} · intensity ${sdata().pacing.find(p=>p.beatId===b.id)?.intensity??'unscored'})`).join(' · ')||'No beats yet.'}</p><p>Scene intensity uses an explicit scene value, or the mean of its linked, scored beats.</p>`,
       [{label:'Save intensity',kind:'primary',onClick:()=>{change(T.pacing(draft.doc,{sceneId:value('storyScene'),beatId:value('pacingBeat'),intensity:value('pacingIntensity')}));pacing();}},
         {label:'Clear intensity',onClick:()=>{change(T.remove(draft.doc,'pacing',value('pacingBeat')||value('storyScene')));pacing();}},
-        {label:'Export pacing CSV',onClick:()=>download('pacing.csv',FDProduction.csv(scenes.map(s=>({scene:s.number,heading:s.heading,pages:s.pages,intensity:s.intensity??'',dialoguePercent:Math.round(s.dialogueDensity*100),estimatedSeconds:s.seconds,omitted:s.omit}))))}]);
-  }
-  function download(name, contents, type='text/plain') {
-    const url=URL.createObjectURL(new Blob([contents],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        {label:'Export pacing CSV',onClick:()=>FDX.download('pacing.csv',FDProduction.csv(scenes.map(s=>({scene:s.number,heading:s.heading,pages:s.pages,intensity:s.intensity??'',dialoguePercent:Math.round(s.dialogueDensity*100),estimatedSeconds:s.seconds,omitted:s.omit}))),'text/csv')}]);
   }
   function fileData(file) {
     if (!file || file.size>1000000) return Promise.reject(new Error('Choose a media file smaller than 1 MB.'));
@@ -210,7 +207,7 @@ window.FDStoryUI = function (host) {
       <h3>Production items</h3><div class="story-list">${g.nodes.filter(n=>n.kind!=='scene').map(n=>`<article class="story-card ${n.changed||n.missing?'story-issue':''}"><strong>${E(n.kind)} · ${E(n.title)}</strong><p>${E(n.date||'')} ${E(n.evidence||'')}</p><p>${n.missing?'Linked scene missing.':n.changed?'Scene changed since this item was reviewed.':'Current scene reference.'}</p>${sceneButton(n.sceneId)}<button class="btn" data-graph-ack="${E(n.id)}">Mark reviewed</button>${deleteButton(n.kind==='shot'?'shots':'nodes',n.id)}</article>`).join('')}</div>
       <h3>Dependency links</h3>${g.edges.map(e=>`<p>${E(g.nodes.find(n=>n.id===e.from)?.title||'Missing source')} → ${E(g.nodes.find(n=>n.id===e.to)?.title||'Missing target')} · ${E(e.label||'scene reference')}${e.missing?' · broken link':''} ${e.id?deleteButton('links',e.id):''}</p>`).join('')}`,
       [{label:'Add production item',kind:'primary',onClick:()=>{change(T.node(draft.doc,{sceneId:value('storyScene'),kind:value('graphKind'),title:value('graphTitle'),date:value('graphDate'),evidence:value('graphEvidence')}));graph();}},
-        {label:'Export production graph',onClick:()=>download('production-graph.json',JSON.stringify(T.graph(draft.doc),null,2),'application/json')}]);
+        {label:'Export production graph',onClick:()=>FDX.download('production-graph.json',JSON.stringify(g,null,2),'application/json')}]);
     $('#graphImpact').onclick=safe(()=>{$('#graphImpactResult').textContent=T.impact(draft.doc,value('storyScene')).map(n=>`${n.kind}: ${n.title}${n.changed?' (needs review)':''}`).join(' → ');});
     $('#graphLink').onclick=safe(()=>{change(T.link(draft.doc,{from:value('graphFrom'),to:value('graphTo'),label:value('graphLabel')}));graph();});
     bind('[data-graph-ack]',el=>{change(T.acknowledge(draft.doc,el.dataset.graphAck));graph();});removals(graph);

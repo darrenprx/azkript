@@ -295,14 +295,49 @@ async function walk(folder) {
         [...reassigned.querySelectorAll('Text')].every(run => run.getAttribute('RevisionID') === '14');
       const inheritedDoc = FDX.parse(screenplay('<Paragraph Type="Action" RevisionID="13"><Text>Before.</Text></Paragraph>'));
       const mixedMarks = FDX.parse(screenplay('<Paragraph Type="Action" RevisionID="11"><Text>Inherited.</Text><Text RevisionID="13">Marked.</Text><Text RevisionID="0">Plain.</Text></Paragraph>'));
+      const mixedSource = mixedMarks.sourceFDX.xml;
+      const inheritedChange = mixedSource.replace('RevisionID="11"', 'RevisionID="12"');
+      const extendedMark = mixedSource.replace(' RevisionID="11"', '').replace('<Text>Inherited.', '<Text RevisionID="13">Inherited.');
+      const partiallyMarked = mixedSource.replace(' RevisionID="11"', '');
+      const revisionCheck = (before, after) => FDXExchange.compareScreenplay(before, after)
+        .find(check => check.label === 'Paragraph revision marks').retained;
+      checks.detectInheritedRevisionChange = !revisionCheck(mixedMarks, FDX.parse(inheritedChange)) &&
+        FDXExchange.compareFiles(mixedSource, inheritedChange).events[0]?.changes.includes('Revision marks');
+      checks.detectExtensionOverUnmarkedRun = !revisionCheck(FDX.parse(partiallyMarked), FDX.parse(extendedMark)) &&
+        FDXExchange.compareFiles(partiallyMarked, extendedMark).events[0]?.changes.includes('Revision marks');
+      checks.equivalentExplicitMarks = revisionCheck(mixedMarks, FDX.parse(FDX.serializeReview(mixedMarks)));
+      checks.reassignedMarksMatchWrittenOutput = revisionCheck(nativeRunDoc, FDX.parse(FDX.serialize(nativeRunDoc)));
       const reviewRuns = [...read(FDX.serializeReview(mixedMarks)).querySelectorAll('Content > Paragraph > Text')];
       checks.cleanCopyPreservesInheritedAndExplicitMarks = reviewRuns.map(run => run.getAttribute('RevisionID') ?? run.parentElement.getAttribute('RevisionID')).join(',') === '11,13,0';
       const cleanReassigned = read(FDX.serializeReview(nativeRunDoc)).querySelectorAll('Content > Paragraph > Text');
       checks.cleanCopyKeepsReassignedMarks = [...cleanReassigned].every(run => run.getAttribute('RevisionID') === '14');
       nativeRunDoc.paragraphs[0].revision = null;
+      checks.clearedMarksMatchWrittenOutput = revisionCheck(nativeRunDoc, FDX.parse(FDX.serialize(nativeRunDoc)));
       checks.cleanCopyKeepsClearedMarks = !read(FDX.serializeReview(nativeRunDoc)).querySelector('Content > Paragraph > Text[RevisionID]');
       const issued = FDProduction.lock(FDModel.blankDocument());
       issued.paragraphs.push(FDModel.makeParagraph('Scene Heading', 'INT. INSERT - DAY', {scene:{omit:true}}));
+      const issuedXml = FDX.serialize(issued);
+      const wrongNumber = issuedXml.replace('Number="1A"', 'Number="97"');
+      const externalIssue = FDX.parse(wrongNumber);
+      checks.externalNumberOverridesIssuedFallback = FDModel.getScenes(externalIssue)[1].number === '97' &&
+        read(FDX.serialize(externalIssue)).querySelectorAll('Content > Paragraph[Type="Scene Heading"]')[1].getAttribute('Number') === '97';
+      externalIssue.paragraphs.at(-1).scene.number = '';
+      checks.clearedExternalNumberRestoresIssuedLabel = FDModel.getScenes(FDX.parse(FDX.serialize(externalIssue)))[1].number === '1A';
+      const credits = FDProduction.importText('Title:\n    The Long\n    Way Home\nAuthor:\n    Lee\n    Sam\n\n!A bus arrives.').doc;
+      const withCredits = FDX.parse(FDX.serialize(credits));
+      checks.fountainTitleAndAuthorWithoutTitlePage = withCredits.title === 'The Long\nWay Home' &&
+        withCredits.author === 'Lee\nSam' && !withCredits.titlePage.enabled;
+      checks.redactedCreditDoesNotReappear = !/The Long|Lee|Sam/.test(FDX.serializeReview(withCredits,true));
+      const duplicates = FDModel.blankDocument();
+      duplicates.paragraphs[0].scene.number = '2';
+      duplicates.paragraphs.push(FDModel.makeParagraph('Scene Heading','INT. HALL - NIGHT'));
+      checks.warningsIncludeDuplicateNumbers = FDX.compatibility(duplicates).risks.some(risk => risk.code === 'duplicate-scene-number');
+      checks.outgoingIssuedLabelMismatch = FDXExchange.reviewOutput(issued, wrongNumber).checked
+        .some(check => check.label === 'Scene numbers and omissions' && !check.retained);
+      checks.detectNativeIssuedLabelChange = FDXExchange.compareFiles(issuedXml, wrongNumber).events[0]?.changes.includes('Scene number');
+      const namedNumber = screenplay('<Paragraph Type="Scene Heading" Number="12"><SceneProperties Number="12"/><Text>INT. ROOM</Text></Paragraph>');
+      const changedOverride = namedNumber.replace('SceneProperties Number="12"', 'SceneProperties Number="14"');
+      checks.detectChangedNumberOverride = FDXExchange.compareFiles(namedNumber, changedOverride).events[0]?.changes.includes('Scene number');
       checks.reviewPreservesIssuedInsertAndOmission = [true,false].every(redact => {
         const insert = FDModel.getScenes(FDX.parse(FDX.serializeReview(issued, redact)))[1];
         return insert.number === '1A' && insert.omit;
@@ -408,6 +443,30 @@ async function walk(folder) {
     assert.deepEqual(await currentDraft(), live);
     console.log('PASS: handoff feedback copies only the preview and resets on file change');
     console.log('PASS: read-only two-file comparison through Compatibility Review');
+    await page.keyboard.press('Escape');
+    await page.locator('[data-ribbon-tab="tools"]').click();
+    const tool = name => page.locator(`.ribbon-tab-panel:not([hidden]) [data-ribbon-command="tools-${name}"]`).click();
+    await tool('script-compare');
+    assert.equal(await page.getByLabel('Earlier FDX').count(), 1);
+    assert.equal(await page.getByLabel('Later FDX').count(), 1);
+    await page.keyboard.press('Escape');
+    await page.locator('#appDialog').waitFor({state:'hidden'});
+    await page.keyboard.press('Control+k');
+    await page.locator('#commandInput').fill('Script Compare');
+    assert.equal(await page.locator('#commandList .command-item').count(), 1);
+    await page.keyboard.press('Enter');
+    await page.getByLabel('Earlier FDX').waitFor();
+    await page.keyboard.press('Escape');
+    await tool('collaboration');
+    await page.locator('[data-collab="compare"]').click();
+    assert.equal(await page.getByLabel('Later FDX').count(), 1);
+    await page.keyboard.press('Escape');
+    await tool('collaboration');
+    await page.locator('[data-collab="export"]').click();
+    assert.equal(await page.getByRole('button', {name:'Export redacted FDX'}).count(), 1);
+    assert.equal(await page.getByRole('button', {name:'Export a copy'}).count(), 1);
+    assert.deepEqual(await currentDraft(), live);
+    console.log('PASS: Tools compares selected files and offers sharing presets before exporting');
     const templateFolder = process.env.FDX_TEMPLATE_DIR || 'C:/Program Files (x86)/Final Draft 13/Templates';
     const templates = await walk(templateFolder).catch(error => {
       if (error.code === 'ENOENT' && !process.env.FDX_TEMPLATE_DIR) return [];

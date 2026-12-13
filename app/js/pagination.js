@@ -295,11 +295,6 @@
       columnWidthPoints: Math.max(18, ((widthInches - gapInches) / 2 - 2 * paddingInches) * 72) };
   }
 
-  function blockHeight(block, options, atTop = false) {
-    const before = atTop ? 0 : block.before || 0;
-    return block.lineCount * (block.lineHeight || options.lineHeight) + before;
-  }
-
   let activeContinueds = null;
 
   function continuationCue(name) {
@@ -357,10 +352,7 @@
     );
     const scenes = FDModel.getScenes(normalized);
     const sceneByParagraph = new Map(scenes.map((scene) => [scene.id, scene]));
-    const sceneRange = new Map();
-    for (const scene of scenes) {
-      sceneRange.set(scene.startIndex, scene);
-    }
+    const startPage = Math.max(1, Number(normalized.headerFooter.startingPageNumber || normalized.headerFooter.startingPage || 1));
     const omitted = isOmittedSceneRange(scenes);
     const pages = [];
     if (normalized.titlePage && normalized.titlePage.enabled) {
@@ -382,6 +374,7 @@
       current = blankPage("script");
       scriptPageCount += 1;
       current.number = scriptPageCount;
+      current.label = String(startPage + scriptPageCount - 1);
       currentLines = 0;
       pages.push(current);
       return current;
@@ -658,11 +651,22 @@
   function pageParagraphs(page) {
     return page.blocks.flatMap(b => b.kind === 'dual' ? b.columns.flatMap(c => c.blocks) : [b]).filter(b => b.paragraph && !b.continuation);
   }
+  function pageReferences(layout) {
+    const refs = new Map();
+    for (const page of layout.pages) {
+      if (page.kind !== 'script') continue;
+      for (const {paragraph} of pageParagraphs(page)) {
+        if (!refs.has(paragraph.id)) refs.set(paragraph.id, []);
+        const labels = refs.get(paragraph.id);
+        if (labels.at(-1) !== page.label) labels.push(page.label);
+      }
+    }
+    return refs;
+  }
   function captureLock(doc, options) {
     const issued = layout(doc, { ...options, ignoreProduction: true });
     const consumed = new Map();
-    const startPage=Math.max(1,Number(doc.headerFooter?.startingPageNumber||doc.headerFooter?.startingPage||1));
-    const pages = issued.pages.filter(p => p.kind === 'script').map(page => ({ number: page.number+startPage-1,
+    const pages = issued.pages.filter(p => p.kind === 'script').map(page => ({ number: Number(page.label),
       fragments: pageParagraphs(page).map(b => {
         const id = FDModel.toUuid(b.paragraph.id), original = plainText(b.paragraph.html);
         const part = plainText(b.html ?? b.paragraph.html), from = original.indexOf(part, consumed.get(id) || 0);
@@ -734,6 +738,7 @@
   return {
     captureLock,
     pageParagraphs,
+    pageReferences,
     DEFAULTS,
     plainText,
     sliceHtml,

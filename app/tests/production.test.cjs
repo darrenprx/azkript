@@ -26,6 +26,13 @@ test('25: issued pages remain identical, overflow gets A/B, later pages stay fix
   assert.equal(P.layout(doc).pages.find(p=>p.label==='2').omitted,true);
   const packet=T.revisions(doc);assert.ok(packet.rows.some(r=>r.page==='2'&&r.omitted));assert.ok(packet.rows.some(r=>r.page==='1A'));
 });
+test('unlocking pages prevents stale revision packets until a new issue', () => {
+  const d = T.revisionBaseline(T.lock(fixture()));
+  delete d.production.lock;
+  d.paragraphs[1].html += 'Edited while unlocked.';
+  assert.throws(() => T.revisions(d), /locked baseline/);
+  assert.deepEqual(T.revisions(T.lock(d)).rows, []);
+});
 test('25: paragraph spanning pages retains every character under expansion and deletion',()=>{
   const d=fixture();d.paragraphs[1].html='Original '.repeat(2000);let doc=T.lock(d);
   assert.equal(T.revisions(doc).pages.length,0);doc.paragraphs[1].html='Inserted '.repeat(100)+doc.paragraphs[1].html;
@@ -76,6 +83,76 @@ test('26: successive revision baselines retain insertion labels and emit withdra
   let d=T.lock(fixture());const p=M.makeParagraph('Action','Expansion '.repeat(900));d.paragraphs.splice(4,0,p);assert.ok(T.revisions(d).pages.some(p=>p.label==='1A'));
   d=T.revisionBaseline(d);assert.equal(T.revisions(d).pages.length,0);d.paragraphs=d.paragraphs.filter(item=>item.id!==p.id);
   const packet=T.revisions(d);assert.ok(packet.removedPages.includes('1A'));assert.ok(packet.pages.some(p=>p.label==='1A'&&p.omitted&&p.withdrawn));
+});
+test('revision counts distinguish reordered insertions from additions and deletions', () => {
+  let d = T.lock(fixture());
+  const a = M.makeParagraph('Action', 'First insertion.');
+  const b = M.makeParagraph('Action', 'Second insertion.');
+  d.paragraphs.splice(2, 0, a, b);
+  assert.equal(T.revisions(d).counts.moved, 0);
+  d = T.revisionBaseline(d);
+  [d.paragraphs[2], d.paragraphs[3]] = [d.paragraphs[3], d.paragraphs[2]];
+  // A swap takes one move. Keep this consistent with version history.
+  assert.deepEqual(T.revisions(d).counts, {added:0, removed:0, changed:0, moved:1});
+  d.paragraphs.splice(2, 1);
+  assert.deepEqual(T.revisions(d).counts, {added:0, removed:1, changed:0, moved:0});
+});
+test('department reports retain unscened lines and list every page in a scene', () => {
+  const d = fixture();
+  d.paragraphs[2].pageBreakBefore = true;
+  d.paragraphs.unshift(M.makeParagraph('Character', 'MARA (V.O.)'), M.makeParagraph('Dialogue', 'Before dawn.'));
+  assert.match(T.handoff(d,'dialogue only').text, /Before dawn\./);
+  assert.match(T.handoff(d,'character sides','MARA').text, /Before dawn\./);
+  assert.match(T.handoff(d,'location scenes','ROOM 1').text, /SCENE 1 .*pages 1, 2\n/);
+  assert.doesNotMatch(T.handoff(d,'location scenes','ROOM 1').text, /Before dawn\./);
+  d.paragraphs = [M.makeParagraph('Shot', 'KEY ON TABLE')];
+  assert.match(T.handoff(d,'shots').text, /SHOT: KEY ON TABLE \[page 1\]/);
+});
+test('breakdowns and sides use printed folios before and after locking', () => {
+  const d = fixture();
+  d.headerFooter.startingPage = 12;
+  d.paragraphs[5].tags = [{id:'key', category:'props', label:'Key'}];
+  for (const doc of [d, T.lock(d)]) {
+    assert.equal(T.breakdown(doc)[0].pages, '13');
+    assert.match(T.handoff(doc,'character sides','MARA').text, /SCENE 2 .*pages 13\n/);
+  }
+});
+test('document check and PDF preflight flag duplicate display numbers without renumbering', () => {
+  const d = fixture();
+  d.paragraphs[0].scene.number = '2';
+  const result = T.preflight(d, P.layout(d));
+  for (const issues of [M.validateDocument(d), result.issues]) {
+    const duplicates = issues.filter(i => i.code === 'duplicate-scene-number');
+    assert.equal(duplicates.length, 1);
+    assert.equal(duplicates[0].severity, 'warning');
+    assert.match(duplicates[0].message, /2/);
+  }
+  assert.equal(result.ok, true);
+  assert.equal(d.paragraphs[0].scene.number, '2');
+});
+test('document check accepts continued dialogue and warns after the speech ends', () => {
+  const {doc} = T.importText('@MARA\nFirst line.\n===\nSecond line.\n  \nLast line.');
+  assert.equal(M.validateDocument(doc).filter(i => i.code === 'orphan-dialogue').length, 0);
+  doc.paragraphs.push(M.makeParagraph('Action','Later.'), M.makeParagraph('Dialogue','Missing cue.'));
+  assert.equal(M.validateDocument(doc).filter(i => i.code === 'orphan-dialogue').length, 1);
+});
+test('centered Action soft breaks survive Fountain without turning into a transition', () => {
+  const d = fixture();
+  d.paragraphs = [M.makeParagraph('Action','',{alignment:'center', html:'FIRST<br><b>SECOND</b>'})];
+  const {doc} = T.importText(T.exportText(d));
+  assert.equal(doc.paragraphs.length, 1);
+  assert.equal(doc.paragraphs[0].type, 'Action');
+  assert.equal(doc.paragraphs[0].alignment, 'center');
+  assert.equal(M.paragraphText(doc.paragraphs[0]), 'FIRST\nSECOND');
+  assert.equal(X.htmlToRuns(doc.paragraphs[0].html).at(-1).style, 'Bold');
+});
+test('indented Fountain title and author lines stay out of the screenplay', () => {
+  const {doc} = T.importText('Title:\n    The Long\n    Way Home\nAuthor:\n    Lee\n    Sam\n\n!A bus arrives.');
+  for (const draft of [doc, T.importText(T.exportText(doc)).doc]) {
+    assert.equal(draft.title, 'The Long\nWay Home');
+    assert.equal(draft.author, 'Lee\nSam');
+    assert.deepEqual(draft.paragraphs.map(M.paragraphText), ['A bus arrives.']);
+  }
 });
 test('27/28: native-tag model, breakdown CSV, character/location and shot handoffs include actual page references',()=>{
   let d=fixture();for(const c of T.categories)d=T.tag(d,d.paragraphs[1].id,c,'Copper, key');
@@ -146,6 +223,14 @@ test('Fountain preserves styled parentheticals without adding a second pair of p
   const p = T.importText(T.exportText(doc)).doc.paragraphs[3];
   assert.equal(p.type, 'Parenthetical');
   assert.deepEqual(X.htmlToRuns(p.html), [{text:'(softly)', style:'Italic'}]);
+});
+test('literal dialogue markers never become commands, headings or discarded text on Fountain export', () => {
+  const doc = fixture();
+  const lines = ['#1', '= danger', '===', '@home', '!Stop', '>go', '~quiet', '.com', '...what?', '\\#literal'];
+  doc.paragraphs = [M.makeParagraph('Character','MARA'), ...lines.map(line => M.makeParagraph('Dialogue',line))];
+  const {elements, warnings} = T.importText(T.exportText(doc));
+  assert.deepEqual(elements, [{type:'Character',text:'MARA'}, ...lines.map(text => ({type:'Dialogue',text}))]);
+  assert.deepEqual(warnings, []);
 });
 test('Fountain export uses editable styles, keeps literal markup and resets styles on soft breaks', () => {
   const doc = fixture();
@@ -225,4 +310,9 @@ test('32: review role is enforced on owner import, approval invalidates on edits
   const a=T.invite(d,'approver');d=T.applyResponse(a.doc,T.respond(a.packet,{author:'Sam',approve:true}));assert.ok(T.approvalValid(d));d.paragraphs[1].html+=' edit';assert.equal(T.approvalValid(d),false);
   const clean=T.reviewCopy(d);assert.deepEqual(clean.production,{});assert.deepEqual(clean.workspaceNotes,[]);assert.equal(clean.paragraphs[0].scene.notes,'');
   const stale=T.invite(d,'commenter');stale.doc.paragraphs[1].html+=' edit';assert.throws(()=>T.applyResponse(stale.doc,T.respond(stale.packet,{author:'Sam',body:'stale'})),/changed draft/);
+});
+test('reviewers cannot export a response that both opens a comment and approves the draft', () => {
+  const {packet} = T.invite(fixture(), 'approver');
+  assert.throws(() => T.respond(packet, {author:'Mara', body:'Fix the scene number', approve:true}), /comment.*approv/i);
+  assert.equal(T.respond(packet, {author:'Mara', body:' ', approve:true}).approve, true);
 });
