@@ -271,6 +271,7 @@ class ScriptNote:
             "id": self.id,
             "name": self.name,
             "color": self.color,
+            "date_modified": self.date_modified,
             "datetime": self.datetime,
             "range": self.range,
             "type": self.type,
@@ -309,6 +310,8 @@ class Paragraph:
                 paragraph.scene = SceneProperties.from_element(child)
             elif child.tag == "ScriptNote":
                 paragraph.notes.append(ScriptNote.from_element(child))
+            elif child.tag == "ScriptNotes":
+                paragraph.notes.extend(ScriptNote.from_element(note) for note in child.findall("ScriptNote"))
             elif child.tag == "DualDialogue":
                 paragraph.dual_dialogue = [
                     cls.from_element(p) for p in child if p.tag == "Paragraph"
@@ -482,6 +485,7 @@ class FDXDocument:
             Paragraph.from_element(p) for p in (content if content is not None else [])
             if p.tag == "Paragraph"
         ]
+        self.notes = [ScriptNote.from_element(note) for note in self.root.findall("ScriptNotes/ScriptNote")]
         self.page_layout = PageLayout.from_root(self.root)
         self.element_settings = {
             settings.type: settings
@@ -512,23 +516,27 @@ class FDXDocument:
     def settings_for(self, paragraph: Paragraph) -> ElementSettings | None:
         return self.element_settings.get(paragraph.type)
 
-    def iter_paragraphs(self) -> Iterator[Paragraph]:
+    def iter_paragraphs(self, *, include_notes: bool = True) -> Iterator[Paragraph]:
         def walk(paragraphs: Iterable[Paragraph]) -> Iterator[Paragraph]:
             for paragraph in paragraphs:
                 yield paragraph
                 yield from walk(paragraph.dual_dialogue)
-                for note in paragraph.notes:
-                    yield from walk(note.paragraphs)
+                if include_notes:
+                    for note in paragraph.notes:
+                        yield from walk(note.paragraphs)
 
         yield from walk(self.paragraphs)
+        if include_notes:
+            for note in self.notes:
+                yield from walk(note.paragraphs)
 
     @property
     def word_count(self) -> int:
-        return sum(len(re.findall(r"\b[\w'’-]+\b", p.text)) for p in self.iter_paragraphs())
+        return sum(len(re.findall(r"\b[\w'’-]+\b", p.text)) for p in self.iter_paragraphs(include_notes=False))
 
     @property
     def scene_count(self) -> int:
-        return sum(1 for p in self.iter_paragraphs() if p.type == "Scene Heading")
+        return sum(1 for p in self.iter_paragraphs(include_notes=False) if p.type == "Scene Heading")
 
     def validate(self) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
@@ -540,11 +548,16 @@ class FDXDocument:
                     f"FDX version is {self.root.get('Version')!r}; this reader targets {FDX_VERSION!r}",
                 )
             )
-        if not self.paragraphs:
+        sections = self.root.findall("Content")
+        if not sections:
+            issues.append(ValidationIssue("error", "missing-content", "FDX has no Content section"))
+        elif len(sections) > 1:
+            issues.append(ValidationIssue("error", "duplicate-content", "FDX has multiple Content sections"))
+        elif not self.paragraphs:
             issues.append(ValidationIssue("warning", "empty-content", "Content has no paragraphs"))
 
         seen_ids: dict[str, int] = {}
-        for paragraph in self.iter_paragraphs():
+        for paragraph in self.iter_paragraphs(include_notes=False):
             if not paragraph.type:
                 issues.append(
                     ValidationIssue(
@@ -621,15 +634,16 @@ class FDXDocument:
                 name: settings.to_dict() for name, settings in sorted(self.element_settings.items())
             },
             "revisions": [revision.to_dict() for revision in self.revisions],
+            "notes": [note.to_dict() for note in self.notes],
             "statistics": {
                 "paragraphs": len(self.paragraphs),
                 "all_paragraphs": sum(1 for _ in self.iter_paragraphs()),
                 "scenes": self.scene_count,
                 "words": self.word_count,
                 "dual_dialogue_blocks": sum(
-                    1 for p in self.iter_paragraphs() if p.dual_dialogue
+                    1 for p in self.iter_paragraphs(include_notes=False) if p.dual_dialogue
                 ),
-                "script_notes": sum(
+                "script_notes": len(self.notes) + sum(
                     len(p.notes) for p in self.iter_paragraphs()
                 ),
             },

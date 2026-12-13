@@ -94,6 +94,35 @@ class FDXDocumentTests(unittest.TestCase):
         self.assertEqual(settings.paragraph.space_before, 24)
         self.assertTrue(settings.font.style)
 
+    def test_script_notes_are_inspectable_but_do_not_count_as_screenplay(self) -> None:
+        document = FDXDocument.from_bytes(b"""
+        <FinalDraft Version="6"><Content>
+          <Paragraph Type="Action"><Text>Door closes.</Text>
+            <ScriptNote><Paragraph Type="Scene Heading"><Text>Private cue</Text></Paragraph></ScriptNote>
+            <ScriptNotes><ScriptNote><Paragraph><Text>Private edit</Text></Paragraph></ScriptNote></ScriptNotes>
+          </Paragraph>
+        </Content>
+        <ScriptNotes><ScriptNote Range="0,4" DateModified="123"><Paragraph><Text>Private range</Text></Paragraph></ScriptNote></ScriptNotes>
+        </FinalDraft>""")
+        report = document.to_dict()
+        self.assertEqual(report["statistics"]["script_notes"], 3)
+        self.assertEqual(report["statistics"]["all_paragraphs"], 4)
+        self.assertEqual([n["paragraphs"][0]["text"] for n in report["paragraphs"][0]["notes"]],
+                         ["Private cue", "Private edit"])
+        self.assertEqual(report["notes"][0]["range"], "0,4")
+        self.assertEqual(report["notes"][0]["date_modified"], "123")
+        self.assertEqual(document.word_count, 2)
+        self.assertEqual(document.scene_count, 0)
+        self.assertNotIn("Private", document.render_text())
+        self.assertNotIn("Private", document.render_html())
+        self.assertNotIn("missing-paragraph-type", {issue.code for issue in document.validate()})
+
+    def test_validate_requires_one_screenplay_content_section(self) -> None:
+        for body, code in [("", "missing-content"), ("<Content/><Content/>", "duplicate-content")]:
+            with self.subTest(body=body):
+                document = FDXDocument.from_bytes(f'<FinalDraft Version="6">{body}</FinalDraft>'.encode())
+                self.assertIn(("error", code), [(i.severity, i.code) for i in document.validate()])
+
     def test_dual_dialogue(self) -> None:
         dual = self.document.paragraphs[2]
         self.assertEqual(len(dual.dual_dialogue), 4)
