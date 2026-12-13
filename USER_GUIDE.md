@@ -10,6 +10,10 @@ Azkript is beta software for Windows x64. Current builds are unsigned. Keep inde
 2. Open a copy of an `.fdx` script, choose a template, or start with the included sample.
 3. Write using screenplay paragraph types, then save an FDX copy. Use PDF export for a reading copy.
 
+On Windows, **Save As** creates a `.fdx` screenplay. Use **Save as Template**
+to write a `.fdxt` template. **Tools → Writing Tips** searches the built-in
+screenplay tips offline.
+
 The browser interface can be opened from `app/index.html`. Desktop builds provide native file dialogs, recovery and Windows speech export.
 
 The desktop Start Center offers the latest crash-recovery copy. When a new
@@ -79,16 +83,24 @@ production tools. Issue and lock a baseline before editing an issued script. Exp
 creates insertion pages such as 12A/12B; removing an issued page's content keeps
 an OMITTED sheet. Scene numbers remain stable, including inserted scenes. Page
 geometry changes and moving issued paragraphs require unlocking and reissuing.
+Document Check, Compatibility and PDF preflight flag duplicate scene numbers.
+They leave your numbering intact.
 Azkript stores its issued boundaries in AzkriptData; native vendor locking is
 not inferred or certified. Stable scene numbers and breakdown tags also export
 as native FDX data.
+
+Open **Production → Revision packet** while pages are locked. Unlocking
+disables revision packets until you undo the unlock or issue the draft again.
+**Reissue current draft** replaces the baseline for the whole screenplay.
 
 Revision packets compare the current draft with that baseline, export complete
 changed pages, and list changed or withdrawn insertion pages with scene
 references. Record the next revision baseline after issuing a packet to compare
 successive revisions without losing insertion-page labels. Breakdown exports cover cast, props, costume, locations, vehicles
-and effects. Character sides retain complete scenes for cue context; dialogue,
-location and shot reports have separate text exports. PDF export runs preflight
+and effects. Character sides retain complete scenes for cue context. Dialogue,
+location and shot reports have separate text exports. Sides, dialogue and shot
+reports include relevant text before the first scene heading. Page references
+use the printed labels, including custom starting numbers. PDF export runs preflight
 for text coverage, rendered overflow, geometry, requested fonts and revision
 colors. Font substitution is reported as a warning.
 
@@ -112,7 +124,10 @@ boneyard content. Review it before replacing the draft.
 
 Fountain supports forced elements, scene numbers, parentheticals, dual
 dialogue and page breaks (`===`). Action keeps indentation and single line
-breaks. Each tab becomes four spaces. In script text, `*italic*`, `**bold**`,
+breaks. Each tab becomes four spaces. For a multiline title or author,
+leave the field name on its own line and indent each value by at least
+three spaces or a tab. The preview warns about omitted title-page fields.
+In script text, `*italic*`, `**bold**`,
 `***bold italic***` and `_underline_` become editable formatting. Emphasis
 can nest within one line. Escape literal markers with a backslash, as in
 `\*quiet\*`. Structured text preserves element types and paragraph text,
@@ -125,8 +140,9 @@ may differ; unavailable requested Windows voices stop export with an error.
 
 Review packets (`.azkreview`) contain a read-only clean screenplay and one
 invitation granting read, comment or approval permissions. The owner imports a
-single response (`.azkresponse`); it must match the invitation and unchanged
-draft. Open comments prevent approval, edits invalidate approval, and invitation
+single response (`.azkresponse`) that matches the invitation and unchanged
+draft. An approver can comment or approve in one response. Resolve open
+comments before requesting approval. Edits invalidate approval, and invitation
 responses cannot replace screenplay content. These are offline bearer
 permissions with self-reported names, not authenticated collaboration. Clean
 review FDX exports remove comments, approval data, scratchpad notes, scene notes,
@@ -189,8 +205,9 @@ together and edit them separately in the originating editor. Check the ranges
 there after splitting or joining paragraphs. Unsupported ranges stay in the
 original XML and appear as a warning in Compatibility.
 
-Choose **Compare FDX files** in the review, then select the earlier and later
-files. The report groups screenplay changes by scene and lists document-level
+Choose **Tools → Script Compare** or **Compare FDX files** in the review.
+Select the earlier and later files. The report groups screenplay changes
+by scene and lists document-level
 metadata changes. Unique exact scene content takes priority over paragraph IDs,
 with unique scene headings as a fallback. Repeated headings with insufficient
 evidence are shown as uncertain matches. Both files and the current draft stay

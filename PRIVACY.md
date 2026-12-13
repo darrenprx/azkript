@@ -12,6 +12,14 @@ directory before launch.
 An FDX file can contain more than its visible screenplay. AzkriptData can embed
 notes, review history, story branches, planning data, images and recordings.
 Clean review exports remove Azkript's private planning and review material.
+They retain title-page contact details and all screenplay text, including
+omitted scenes. **Tools → Collaboration Files → Choose a sharing copy** lets
+you review these choices before exporting. The redacted preset also removes
+the title page and original revision history. Check the script for names.
+
+Production graph JSON includes scene headings, item names, evidence and
+relationships. It excludes the saved scene text used to detect rewrites.
+Older graph exports may still contain those snapshots.
 Inspect any draft before sharing, especially documents originally created by
 other editors, whose additional native metadata may be preserved.
 

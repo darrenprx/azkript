@@ -103,10 +103,10 @@ npm run package:win
 npm run verify:release
 ```
 
-Build outputs are written to `dist/`:
+Windows builds use the version in `package.json` for both wrappers in `dist/`.
 
-- `Azkript-1.2.0-portable.exe`
-- `Azkript-Setup-1.2.0.exe`
+- `Azkript-<version>-portable.exe`
+- `Azkript-Setup-<version>.exe`
 - `win-unpacked/Azkript.exe`
 
 The installer registers Azkript under Open With while preserving existing file
@@ -146,4 +146,10 @@ conversion utilities for FDX/FDXT and `.fddat` files:
 ```powershell
 python -m fdformat --help
 ```
+
+`fdformat inspect --json` includes document ScriptNotes under `notes` and
+inline ScriptNotes under the corresponding paragraph. Treat the result as
+private. Word and scene counts exclude notes. Both `inspect` and `validate`
+return exit code 1 when the document lacks a Content section or has more
+than one.
 
