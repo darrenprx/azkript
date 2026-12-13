@@ -387,6 +387,13 @@
     };
   }
 
+  function conflictingSceneNumbers(node) {
+    if (node.getAttribute("Type") !== "Scene Heading") return false;
+    const scene = firstChild(node, "sceneproperties");
+    const labels = [node.getAttribute("Number"), scene?.getAttribute("Number"), scene?.getAttribute("SceneNumber")];
+    return new Set(labels.filter(Boolean)).size > 1;
+  }
+
   function parseSceneProperties(node, hasStudioData) {
     const sceneNode = Array.from(node.children).find(
       (child) => tagName(child) === "sceneproperties",
@@ -1349,7 +1356,7 @@
         }
         if (model.scene?.number !== previous.scene?.number ||
           model.type !== previous.type ||
-          (model.type === "Scene Heading" && refreshSceneNumbers)) {
+          (model.type === "Scene Heading" && refreshSceneNumbers && !conflictingSceneNumbers(original))) {
           patchAttrs(updated, generatedParagraph, ["Number"]);
           if (model.type === "Scene Heading" && !model.scene?.number && !firstChild(updated, "sceneproperties")) {
             replaceKnownChildren(updated, generatedParagraph, ["SceneProperties"]);
@@ -1588,7 +1595,11 @@
     if (!content) throw new Error("FDX has no Content section.");
     const paragraphs = flatBody(content);
     const issues = [], ids = new Set();
-    for (const paragraph of paragraphs) {
+    for (const [index, paragraph] of paragraphs.entries()) {
+      if (conflictingSceneNumbers(paragraph)) {
+        issues.push({ code: "conflicting-scene-number", severity: "warning",
+          message: `Paragraph ${index + 1} has conflicting native scene numbers. Check the intended number before sharing. The archive preserves both values until you edit the number.` });
+      }
       const id = paragraph.getAttribute("id");
       if (id && ids.has(id)) issues.push({ code: "duplicate-paragraph-id", message: `Duplicate screenplay paragraph ID: ${id}` });
       if (id) ids.add(id);

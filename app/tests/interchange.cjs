@@ -338,6 +338,23 @@ async function walk(folder) {
       const namedNumber = screenplay('<Paragraph Type="Scene Heading" Number="12"><SceneProperties Number="12"/><Text>INT. ROOM</Text></Paragraph>');
       const changedOverride = namedNumber.replace('SceneProperties Number="12"', 'SceneProperties Number="14"');
       checks.detectChangedNumberOverride = FDXExchange.compareFiles(namedNumber, changedOverride).events[0]?.changes.includes('Scene number');
+      const conflict = FDModel.blankDocument();
+      conflict.paragraphs[0].scene.number = '12';
+      const disagreement = FDX.serialize(FDProduction.lock(conflict)).replace('Number="12"', 'Number="97"');
+      const disputed = FDX.parse(disagreement);
+      disputed.paragraphs[0].html = 'INT. UPDATED ROOM - DAY';
+      const conflictingReview = FDXExchange.reviewOutput(disputed);
+      const numbers = xml => {
+        const node = read(xml).querySelector('Content > Paragraph[Type="Scene Heading"]');
+        return [node.getAttribute('Number'), node.querySelector('SceneProperties').getAttribute('Number')].join(',');
+      };
+      checks.preserveConflictingNativeNumbers = numbers(conflictingReview.contents) === '97,12';
+      checks.reportConflictingNativeNumbers = conflictingReview.issues.some(issue => issue.code === 'conflicting-scene-number') &&
+        FDXExchange.compareFiles(disagreement, conflictingReview.contents).beforeIssues.some(issue => issue.code === 'conflicting-scene-number');
+      disputed.paragraphs[0].scene.number = '45B';
+      const resolved = FDXExchange.reviewOutput(disputed);
+      checks.resolveConflictingNativeNumbers = numbers(resolved.contents) === '45B,45B' &&
+        !resolved.issues.some(issue => issue.code === 'conflicting-scene-number');
       checks.reviewPreservesIssuedInsertAndOmission = [true,false].every(redact => {
         const insert = FDModel.getScenes(FDX.parse(FDX.serializeReview(issued, redact)))[1];
         return insert.number === '1A' && insert.omit;

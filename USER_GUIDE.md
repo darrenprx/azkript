@@ -85,6 +85,9 @@ an OMITTED sheet. Scene numbers remain stable, including inserted scenes. Page
 geometry changes and moving issued paragraphs require unlocking and reissuing.
 Document Check, Compatibility and PDF preflight flag duplicate scene numbers.
 They leave your numbering intact.
+If the two native fields for a scene disagree, Compatibility flags the
+conflict. An archive preserves both until you change the number. Clean and
+redacted copies use the number shown in the editor.
 Azkript stores its issued boundaries in AzkriptData; native vendor locking is
 not inferred or certified. Stable scene numbers and breakdown tags also export
 as native FDX data.
