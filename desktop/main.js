@@ -465,7 +465,9 @@ async function saveDocument(payload = {}) {
       canonicalPath(target) === canonicalPath(payload.protectedSourcePath)) {
     return { copyRequired: true, canceled: false, path: target, name: path.basename(target) };
   }
-  if (exportFormat && path.extname(target).toLowerCase() !== `.${extension}`) throw new Error(`Choose a filename ending in .${extension}.`);
+  if ((wantsDialog || exportFormat) && path.extname(target).toLowerCase() !== `.${extension}`) {
+    throw new Error(`Choose a filename ending in .${extension}.`);
+  }
   // Save As may choose the active file again. Preserve its identity guard in
   // that case; selecting a different copy destination does not inherit it.
   if (!expectedPath || canonicalPath(target) !== canonicalPath(expectedPath)) expectedIdentity = undefined;
@@ -867,14 +869,6 @@ function registerIpc() {
     return printDocument();
   });
 
-  handle("file:reveal", (event, filePath) => {
-    if (typeof filePath === "string" && filePath) {
-      shell.showItemInFolder(path.resolve(filePath));
-      return true;
-    }
-    return false;
-  });
-
   handle("external:open", (event, url) => {
     try {
       const parsed = new URL(String(url));
@@ -955,10 +949,6 @@ function registerIpc() {
 
   on("desktop:close-cancelled", () => {
     pendingClose = false;
-  });
-
-  on("desktop:print-finished", () => {
-    if (!backgroundTest && mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
   });
 
   handle("app:show-in-folder", (event, target) => {

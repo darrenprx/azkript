@@ -69,6 +69,20 @@ const root = path.resolve(__dirname, "../..");
     assert.equal(copied.canceled, false);
     assert.equal(await fs.readFile(copy, "utf8"), "my separate copy");
 
+    const template = path.join(temp, 'Original.fdxt');
+    await fs.writeFile(template, 'original template');
+    await app.evaluate(({ dialog }, target) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    }, template);
+    await assert.rejects(page.evaluate(() => window.azkript.saveFile({
+      saveAs: true, contents: 'new screenplay',
+    })), /ending in \.fdx\b/);
+    assert.equal(await fs.readFile(template, 'utf8'), 'original template');
+    const savedTemplate = await page.evaluate(() => window.azkript.saveFile({
+      saveAs: true, exportFormat: 'fdxt', contents: 'new template',
+    }));
+    assert.equal(await fs.readFile(savedTemplate.path, 'utf8'), 'new template');
+
     await app.evaluate(({ dialog }, target) => {
       dialog.showSaveDialog = async (_window, options) => {
         if (options.filters[0].extensions[0] !== 'txt') throw new Error('Expected a text file picker');

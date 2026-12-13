@@ -38,7 +38,6 @@ const bridge = {
   exportPdf: (options) => invoke("document:export-pdf", options || {}),
   exportAudio: (options) => invoke('document:export-audio', options || {}),
   print: (options) => invoke("document:print", options || {}),
-  reveal: (filePath) => invoke("file:reveal", filePath),
   openExternal: (url) => invoke("external:open", url),
   recent: () => invoke("recent:list"),
   clearRecent: () => invoke("recent:clear"),
@@ -49,7 +48,6 @@ const bridge = {
   updateState: (payload) => ipcRenderer.send("desktop:update-state", payload || {}),
   confirmClose: () => ipcRenderer.send("desktop:close-confirmed"),
   cancelClose: () => ipcRenderer.send("desktop:close-cancelled"),
-  printFinished: () => ipcRenderer.send("desktop:print-finished"),
   showInFolder: (target) => invoke("app:show-in-folder", target),
   pathForFile: (file) => {
     try {
